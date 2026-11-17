@@ -3,7 +3,9 @@
 **Version:** 1.2
 **Status:** Contract baseline
 
-**Dossier mapping:** Stage 5 triage and Stage 6 audit lineage; requirements `Q04_PREPROCESS`, `Q08_CONFIDENCE`, `Q05_AUDIT_TRAIL`, `Q05_SUPPLIER_EVIDENCE`, `Q10_AUDIT_QC`. See [traceability matrix](RESEARCH_REQUIREMENTS_TRACEABILITY.md).
+**Tier 3B master mapping:** Stage 5 and Stage 6 modules; T3B-05 and T3B-06 master specifications; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
+
+**Supporting Tier 3A requirements:** Stage 5 triage and Stage 6 audit lineage; requirements `Q04_PREPROCESS`, `Q08_CONFIDENCE`, `Q05_AUDIT_TRAIL`, `Q05_SUPPLIER_EVIDENCE`, `Q10_AUDIT_QC`.
 
 ## 1. Workbench goals
 

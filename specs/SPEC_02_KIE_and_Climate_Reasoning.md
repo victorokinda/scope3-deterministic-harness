@@ -3,7 +3,9 @@
 **Version:** 1.2
 **Status:** Contract baseline
 
-**Dossier mapping:** Stage 2 semantic extraction and Stage 3 judge/repair; requirements `Q09_PILOT_SCOPE`, `Q09_USER_PURPOSE`, `Q10_BENCHMARKS` and shared category reasoning. See [traceability matrix](RESEARCH_REQUIREMENTS_TRACEABILITY.md).
+**Tier 3B master mapping:** Stage 2 and Stage 3 modules; T3B-02 and T3B-03 master specifications; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
+
+**Supporting Tier 3A requirements:** Stage 2 semantic extraction and Stage 3 judge/repair; requirements `Q09_PILOT_SCOPE`, `Q09_USER_PURPOSE`, `Q10_BENCHMARKS` and shared category reasoning .
 
 ## 1. Purpose and stage boundary
 

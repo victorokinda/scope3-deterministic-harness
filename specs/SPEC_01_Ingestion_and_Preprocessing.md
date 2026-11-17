@@ -3,7 +3,9 @@
 **Version:** 1.2
 **Status:** Contract baseline
 
-**Dossier mapping:** Stage 1 module; requirements `Q01_ROLE`, `Q02_CAPACITY`, `Q02_FOLLOWUP`, `Q02_ERP`, `Q04_HETEROGENEITY`, `Q04_COMPARABILITY`, `Q07_SUPPLIER_CAPACITY`, `Q11_CONTRACT_LEVERAGE`, `Q11_DECENTRALIZED_BUYING`, `Q11_CHANGE`, `Q06_WORKLOAD`, `Q12_REGULATION`, `Q12_ACTION`. See [traceability matrix](RESEARCH_REQUIREMENTS_TRACEABILITY.md).
+**Tier 3B master mapping:** Stage 1 module; T3B-01 master specification; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
+
+**Supporting Tier 3A requirements:** Stage 1 module; requirements `Q01_ROLE`, `Q02_CAPACITY`, `Q02_FOLLOWUP`, `Q02_ERP`, `Q04_HETEROGENEITY`, `Q04_COMPARABILITY`, `Q07_SUPPLIER_CAPACITY`, `Q11_CONTRACT_LEVERAGE`, `Q11_DECENTRALIZED_BUYING`, `Q11_CHANGE`, `Q06_WORKLOAD`, `Q12_REGULATION`, `Q12_ACTION`.
 
 ## 1. Scope
 

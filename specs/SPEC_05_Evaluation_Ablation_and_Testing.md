@@ -3,7 +3,9 @@
 **Version:** 1.2
 **Status:** Contract baseline
 
-**Dossier mapping:** Cross-Cutting Prototype Evaluation & Benchmarking Harness; requirements `Q03_HYBRID`, `Q07_PUBLIC_DATA`, `Q11_DISCLOSURE_RULES`, `Q11_SUPPLIER_VALUE`, `Q11_WORKFLOW_FIT`, `Q11_PRODUCT_READINESS`, `Q06_BUSINESS_VALUE`, `Q08_MODEL_LIMITS`, `Q08_ANOMALY_SCENARIOS`, `Q12_INDUSTRY_PROFILE`, `Q12_COST_ALLOCATION`; also `Q10_BENCHMARKS`. See [traceability matrix](RESEARCH_REQUIREMENTS_TRACEABILITY.md).
+**Tier 3B master mapping:** Cross-Cutting evaluation module; T3B-07 master specification; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
+
+**Supporting Tier 3A requirements:** Cross-Cutting Prototype Evaluation & Benchmarking Harness; requirements `Q03_HYBRID`, `Q07_PUBLIC_DATA`, `Q11_DISCLOSURE_RULES`, `Q11_SUPPLIER_VALUE`, `Q11_WORKFLOW_FIT`, `Q11_PRODUCT_READINESS`, `Q06_BUSINESS_VALUE`, `Q08_MODEL_LIMITS`, `Q08_ANOMALY_SCENARIOS`, `Q12_INDUSTRY_PROFILE`, `Q12_COST_ALLOCATION`; also `Q10_BENCHMARKS`.
 
 ## 1. Evaluation objective and evidence boundary
 

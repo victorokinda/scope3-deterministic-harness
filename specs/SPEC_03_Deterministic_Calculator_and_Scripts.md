@@ -3,7 +3,9 @@
 **Version:** 1.2
 **Status:** Contract baseline
 
-**Dossier mapping:** Stage 4 deterministic computation; requirements `Q03_SPEND_LIMITS`, `Q03_PHYSICAL`, `Q03_METHODOLOGY_SCOPE`, `Q09_CALCULATION_BOUNDARY`, `Q10_UNCERTAINTY`. See [traceability matrix](RESEARCH_REQUIREMENTS_TRACEABILITY.md).
+**Tier 3B master mapping:** Stage 4 module; T3B-04 master specification; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
+
+**Supporting Tier 3A requirements:** Stage 4 deterministic computation; requirements `Q03_SPEND_LIMITS`, `Q03_PHYSICAL`, `Q03_METHODOLOGY_SCOPE`, `Q09_CALCULATION_BOUNDARY`, `Q10_UNCERTAINTY`.
 
 ## 1. Calculator boundary
 

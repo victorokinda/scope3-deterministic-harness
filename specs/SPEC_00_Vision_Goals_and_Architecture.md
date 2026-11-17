@@ -4,6 +4,8 @@
 **Status:** Contract baseline  
 **Related:** `SDD_METHODOLOGY.md`, SPEC_01–SPEC_05, `RESEARCH_REQUIREMENTS_TRACEABILITY.md`.
 
+**Tier 3B master mapping:** Cross-cutting architecture and operating constraints implement T3B-01–T3B-07; see the [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
+
 ## 1. Executive summary
 
 Build a replayable Scope 3 product-data harness for a datacenter builder. It ingests construction and industrial Type III EPDs plus IT equipment PCF/Product Environmental Reports and procurement activity. It extracts product, unit, indicator, lifecycle boundary, and physical conversion evidence; matches purchased lines to the relevant product/variant; calculates only through deterministic code; and routes ambiguity to a human reviewer. Every accepted value and every decision that affects a reported result must be traceable to evidence and recorded in an append-only lineage history.
