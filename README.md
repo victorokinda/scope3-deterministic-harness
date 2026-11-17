@@ -34,11 +34,12 @@ All stages append to audit lineage. Evaluation and the auditor workbench operate
 - specs/ — SPEC_00 through SPEC_05, research traceability, methodology, and contract-change protocol.
 - specs/prompts/ — standalone, ordered build prompts for Phases 0–6.
 - docs/ — literature catalog, phased roadmap, stakeholder report-back dossier, proposal, GHG Protocol guidance, and archived task prompts.
+- docs/05_Architect_Orchestration_Playbook.md — Architect's phase-by-phase SDD build desk manual.
 - src/ — Python package skeleton; implementation follows the phase prompts.
 - tests/ — architectural guard, synthetic fixture policy, and unit/integration test locations.
 - data/ — documented locations for source files, ledgers, cache, ground truth, and manifests. Operational or personal data is not checked in by default.
 
-Task 5's orchestration playbook and Task 7's evaluation playbook are follow-on deliverables; their authoring prompts are preserved under docs/prompts/ until those deliverables are authored.
+Task 5's orchestration playbook is available at docs/05_Architect_Orchestration_Playbook.md. Task 7's evaluation playbook remains a follow-on deliverable; its authoring prompt is preserved under docs/prompts/.
 
 ## Quickstart
 
