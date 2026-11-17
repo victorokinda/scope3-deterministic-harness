@@ -1,0 +1,13 @@
+# Scope 3 Deterministic Divide — Cursor/Windsurf Rules
+
+- Read specs/README.md, relevant SPECs, phase prompt, source, and tests before editing.
+- Follow Spec-Driven Development. Contract changes require a rationale, version bump, traceability updates, prompt/schema/test updates, and migration notes where needed.
+- Keep src/calculator/ deterministic and offline. No LLM/provider imports or network calls; the AST guard in tests/arch/test_deterministic_divide.py must pass.
+- KIE/climate skills extract and map evidence only. They must never perform arithmetic, lifecycle aggregation, unit conversion, or emissions calculations.
+- Calculator inputs must be validated and explicitly selected. Use Decimal arithmetic with a formula-level trace; no hidden defaults, silent fallbacks, or intermediate rounding.
+- Route ledger lines through documented supplier-specific, average-data, or spend-based methods. Sum only disjoint line quantities with compatible category boundaries and GWP basis. “Hybrid method” is component-level within one product, not a synonym for mixed methods across the ledger.
+- Record every category/method choice, split, allocation, inclusion, override, and aggregation in lineage. Preserve immutable source evidence and prior results.
+- Missing/ambiguous inputs produce typed errors or HITL review, never invented values or guessed mappings.
+- Label all synthetic fixtures as synthetic; never claim synthetic results as real-world accuracy evidence.
+- Do not commit .env, credentials, unapproved supplier data, or raw personal/reviewer data.
+- Run and report phase-specific tests, Ruff, and mypy. Never claim a gate passed unless it was run.

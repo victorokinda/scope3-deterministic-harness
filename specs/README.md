@@ -1,0 +1,18 @@
+# Scope 3 Deterministic Divide — SDD Contract Suite
+
+This directory contains the selected build methodology, six normative contracts, and the requirement traceability map from the stakeholder-derived Step 4 dossier. Read the methodology and traceability map first, then implement the specs in stage order. All defaults accepted during the architectural interview are incorporated; unresolved behavior is represented as abstention, review, or a versioned configuration rather than an undocumented assumption.
+
+1. [SDD methodology](SDD_METHODOLOGY.md)
+2. [SPEC_00 — Vision, goals, architecture](SPEC_00_Vision_Goals_and_Architecture.md)
+3. [SPEC_01 — Ingestion and preprocessing](SPEC_01_Ingestion_and_Preprocessing.md)
+4. [SPEC_02 — KIE and climate reasoning](SPEC_02_KIE_and_Climate_Reasoning.md)
+5. [SPEC_03 — Deterministic calculator and scripts](SPEC_03_Deterministic_Calculator_and_Scripts.md)
+6. [SPEC_04 — HITL interface and audit lineage](SPEC_04_HITL_User_Interface_and_Audit_Lineage.md)
+7. [SPEC_05 — Evaluation, ablation, and testing](SPEC_05_Evaluation_Ablation_and_Testing.md)
+8. [Research requirement traceability](RESEARCH_REQUIREMENTS_TRACEABILITY.md)
+
+Performance thresholds are study targets, not demonstrated results. Refer to SPEC_00 and SPEC_05 for the research dossier's limits and required evaluation evidence.
+
+## Contract change protocol
+
+The contracts are versioned baselines, not immutable against evidence. A proposed change must identify the affected contract/version, rationale and source, old/new behavior, downstream schema and API impact, migration/replay implications, and tests/acceptance gates. Update the relevant traceability rows and phase prompts in the same change. Changes to arithmetic, category boundaries, accounting treatment, data selection, uncertainty, or compatibility require explicit recorded decisions; defaults must never silently change. Distinguish GHG Protocol or other external guidance from stakeholder interview findings. Until a semantic change is reviewed and merged, the existing contract remains authoritative.

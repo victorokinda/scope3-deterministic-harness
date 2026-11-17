@@ -1,0 +1,55 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Local configuration / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Runtime outputs
+*.log
+*.tmp
+*.sqlite
+*.sqlite3
+*.duckdb
+
+# Never nest capstone analysis or backup material in this MVP repository
+analysis/
+bkp/
+
+# Data are private/user-supplied by default. Track README and empty-directory markers only.
+data/raw_epds/*
+!data/raw_epds/README.md
+!data/raw_epds/.gitkeep
+data/procurement_ledgers/*
+!data/procurement_ledgers/README.md
+!data/procurement_ledgers/.gitkeep
+data/parsed_cache/*
+!data/parsed_cache/README.md
+!data/parsed_cache/.gitkeep
+data/ground_truth/*
+!data/ground_truth/README.md
+!data/ground_truth/.gitkeep
+data/audit_manifests/*
+!data/audit_manifests/README.md
+!data/audit_manifests/.gitkeep
