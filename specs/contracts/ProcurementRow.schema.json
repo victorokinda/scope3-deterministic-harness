@@ -1,7 +1,31 @@
 {
-  "$id": "urn:scope3:contracts:1.0.0:ProcurementRow",
+  "$id": "urn:scope3:contracts:1.1.0:ProcurementRow",
   "additionalProperties": false,
   "properties": {
+    "accounting_classification": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Accounting Classification"
+    },
+    "accounting_policy_reference": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Accounting Policy Reference"
+    },
     "acquisition_date": {
       "anyOf": [
         {
@@ -121,9 +145,27 @@
       "title": "Reporting Year"
     },
     "source_citation_id": {
+      "minLength": 1,
+      "title": "Source Citation Id",
+      "type": "string"
+    },
+    "source_file": {
+      "title": "Source File",
+      "type": "string"
+    },
+    "source_file_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Source File Sha256",
+      "type": "string"
+    },
+    "source_row_number": {
+      "minimum": 1,
+      "title": "Source Row Number",
+      "type": "integer"
+    },
+    "spend_amount_raw": {
       "anyOf": [
         {
-          "minLength": 1,
           "type": "string"
         },
         {
@@ -131,7 +173,7 @@
         }
       ],
       "default": null,
-      "title": "Source Citation Id"
+      "title": "Spend Amount Raw"
     },
     "supplier_id": {
       "anyOf": [
@@ -153,9 +195,13 @@
     "description",
     "quantity_raw",
     "quantity",
-    "purchase_unit_raw"
+    "purchase_unit_raw",
+    "source_file",
+    "source_file_sha256",
+    "source_row_number",
+    "source_citation_id"
   ],
   "title": "ProcurementRow",
   "type": "object",
-  "x-schema-version": "1.0.0"
+  "x-schema-version": "1.1.0"
 }

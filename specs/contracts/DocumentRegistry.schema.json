@@ -10,8 +10,30 @@
       "type": "string"
     }
   },
-  "$id": "urn:scope3:contracts:1.0.0:DocumentRegistry",
+  "$id": "urn:scope3:contracts:1.1.0:DocumentRegistry",
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "properties": {
+        "source_uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_uri"
+      ]
+    },
+    {
+      "properties": {
+        "upload_actor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "upload_actor"
+      ]
+    }
+  ],
   "properties": {
     "artifact_uri": {
       "title": "Artifact Uri",
@@ -26,9 +48,22 @@
       "$ref": "#/$defs/DocumentCategory"
     },
     "document_id": {
+      "format": "uuid",
       "minLength": 1,
       "title": "Document Id",
       "type": "string"
+    },
+    "geography": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Geography"
     },
     "ingested_at": {
       "format": "date-time",
@@ -47,6 +82,18 @@
       "default": null,
       "title": "Issuer"
     },
+    "language": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Language"
+    },
     "manufacturer": {
       "anyOf": [
         {
@@ -58,6 +105,18 @@
       ],
       "default": null,
       "title": "Manufacturer"
+    },
+    "manufacturing_site": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Manufacturing Site"
     },
     "media_type": {
       "title": "Media Type",
@@ -90,6 +149,55 @@
       ],
       "default": null,
       "title": "Product Model"
+    },
+    "program_operator": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Program Operator"
+    },
+    "publication_date": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Publication Date"
+    },
+    "report_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Report Id"
+    },
+    "report_title": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Report Title"
     },
     "sha256": {
       "title": "Sha256",
@@ -143,6 +251,32 @@
       ],
       "default": null,
       "title": "Upload Actor"
+    },
+    "validity_end_date": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Validity End Date"
+    },
+    "validity_start_date": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Validity Start Date"
     }
   },
   "required": [
@@ -160,5 +294,5 @@
   ],
   "title": "DocumentRegistry",
   "type": "object",
-  "x-schema-version": "1.0.0"
+  "x-schema-version": "1.1.0"
 }

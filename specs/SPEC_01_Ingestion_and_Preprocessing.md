@@ -82,3 +82,7 @@ HTML evidence references canonical URL, captured content hash, DOM selector or t
 ## 7. Category 1/2 calculation metadata
 
 Ledger normalization must retain reporting year, purchase/acquisition timing, line-level accounting classification basis and decision-event reference, and spend/currency values where supplied. These fields support method selection and Cat2 acquisition-year recognition; ingestion records evidence and does not determine accounting treatment. For Cat1, the activity basis is purchased/acquired quantity in the reporting year. If an operationally consumed quantity is used as a proxy, preserve its period and inventory/stock reconciliation; flag it when it does not represent reporting-year purchases. Missing or contradictory category/year evidence is explicit and routes for review.
+
+## 8. Phase 2 adapter serialization decisions
+
+The concrete local adapter, cache, header-map, coordinate, and persistence choices for this implementation are recorded in [`INGESTION_ADAPTER_DECISIONS.md`](INGESTION_ADAPTER_DECISIONS.md). Structured parser, captured HTML, workbook, and header-map wire formats are versioned under `specs/contracts/`. Those serialization choices preserve this specification's invariants: no remote fetch, no source-code execution, immutable artifacts, raw-value retention, explicit versioning, and review on uncertainty. They do not relax evidence or calculation gates.
