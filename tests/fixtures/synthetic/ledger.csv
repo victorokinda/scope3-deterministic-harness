@@ -1,0 +1,2 @@
+ledger_row_id,project_id,supplier_id,description,quantity,purchase_unit,purchase_date,acquisition_date,reporting_year,currency,spend_amount,accounting_classification,accounting_policy_reference,document_ids
+synthetic-row-1,synthetic-project,,Synthetic test material,2.50,kg,2025-04-01,,2025,USD,10.00,,,

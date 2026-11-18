@@ -1,0 +1,21 @@
+{
+  "mapping_id": "scope3-ledger-header-map",
+  "version": "1.0.0",
+  "format": "logical-field-to-header-aliases",
+  "fields": {
+    "ledger_row_id": ["ledger_row_id", "Ledger ID"],
+    "project_id": ["project_id", "Project"],
+    "supplier_id": ["supplier_id", "Supplier ID"],
+    "description": ["description", "Description"],
+    "quantity": ["quantity", "Qty"],
+    "purchase_unit": ["purchase_unit", "Unit"],
+    "purchase_date": ["purchase_date", "Purchase Date"],
+    "acquisition_date": ["acquisition_date", "Acquisition Date"],
+    "reporting_year": ["reporting_year", "Year"],
+    "currency": ["currency", "Currency"],
+    "spend_amount": ["spend_amount", "Spend Amount"],
+    "accounting_classification": ["accounting_classification", "Accounting Classification"],
+    "accounting_policy_reference": ["accounting_policy_reference", "Accounting Policy Reference"],
+    "document_ids": ["document_ids", "Document IDs"]
+  }
+}
