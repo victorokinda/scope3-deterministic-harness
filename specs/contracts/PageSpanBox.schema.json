@@ -1,0 +1,64 @@
+{
+  "$id": "urn:scope3:contracts:1.0.0:PageSpanBox",
+  "additionalProperties": false,
+  "properties": {
+    "bbox": {
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Bbox",
+      "type": "array"
+    },
+    "coordinate_space": {
+      "default": "pdf_points_unrotated_top_left",
+      "title": "Coordinate Space",
+      "type": "string"
+    },
+    "document_id": {
+      "minLength": 1,
+      "title": "Document Id",
+      "type": "string"
+    },
+    "page_height": {
+      "title": "Page Height",
+      "type": "string"
+    },
+    "page_number": {
+      "minimum": 1,
+      "title": "Page Number",
+      "type": "integer"
+    },
+    "page_width": {
+      "title": "Page Width",
+      "type": "string"
+    },
+    "text_excerpt": {
+      "default": "",
+      "title": "Text Excerpt",
+      "type": "string"
+    }
+  },
+  "required": [
+    "document_id",
+    "page_number",
+    "page_width",
+    "page_height",
+    "bbox"
+  ],
+  "title": "PageSpanBox",
+  "type": "object",
+  "x-schema-version": "1.0.0"
+}

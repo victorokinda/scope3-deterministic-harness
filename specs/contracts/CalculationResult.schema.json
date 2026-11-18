@@ -1,0 +1,94 @@
+{
+  "$defs": {
+    "CalculationMethod": {
+      "enum": [
+        "supplier_specific",
+        "hybrid",
+        "average_data",
+        "spend_based",
+        "unknown"
+      ],
+      "title": "CalculationMethod",
+      "type": "string"
+    },
+    "ScopeCategory": {
+      "enum": [
+        "scope3_category_1_purchased_goods_services",
+        "scope3_category_2_capital_goods",
+        "unknown"
+      ],
+      "title": "ScopeCategory",
+      "type": "string"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.1.0:CalculationResult",
+  "additionalProperties": false,
+  "properties": {
+    "calculation_method": {
+      "$ref": "#/$defs/CalculationMethod"
+    },
+    "calculator_version": {
+      "title": "Calculator Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "handover_id": {
+      "minLength": 1,
+      "title": "Handover Id",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "reporting_year": {
+      "title": "Reporting Year",
+      "type": "integer"
+    },
+    "result_id": {
+      "minLength": 1,
+      "title": "Result Id",
+      "type": "string"
+    },
+    "scope_category": {
+      "$ref": "#/$defs/ScopeCategory"
+    },
+    "total_kg_co2e": {
+      "title": "Total Kg Co2E",
+      "type": "string"
+    },
+    "total_metric_ton_co2e": {
+      "title": "Total Metric Ton Co2E",
+      "type": "string"
+    },
+    "trace_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Trace Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "result_id",
+    "handover_id",
+    "project_id",
+    "scope_category",
+    "reporting_year",
+    "total_kg_co2e",
+    "total_metric_ton_co2e",
+    "calculation_method",
+    "trace_ids",
+    "created_at",
+    "calculator_version"
+  ],
+  "title": "CalculationResult",
+  "type": "object",
+  "x-schema-version": "1.1.0"
+}

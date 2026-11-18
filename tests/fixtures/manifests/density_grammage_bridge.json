@@ -1,0 +1,20 @@
+{
+  "category": "construction",
+  "corpus": "synthetic_contract_cases",
+  "description": "synthetic density or grammage bridge with cited scope",
+  "expected": {
+    "expected": "synthetic bridge contract accepted only when source-supported and variant-scoped"
+  },
+  "fixture_id": "density_grammage_bridge",
+  "schema_version": "1.0.0",
+  "source_citations": [
+    {
+      "citation_id": "density_grammage_bridge-citation",
+      "synthetic_stub": true,
+      "text": "SYNTHETIC SOURCE STUB \u2014 not real EPD/PCF evidence"
+    }
+  ],
+  "source_hash": null,
+  "split": "unit",
+  "synthetic": true
+}

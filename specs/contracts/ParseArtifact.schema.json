@@ -1,0 +1,59 @@
+{
+  "$id": "urn:scope3:contracts:1.0.0:ParseArtifact",
+  "additionalProperties": false,
+  "properties": {
+    "artifact_id": {
+      "minLength": 1,
+      "title": "Artifact Id",
+      "type": "string"
+    },
+    "artifact_sha256": {
+      "title": "Artifact Sha256",
+      "type": "string"
+    },
+    "configuration_sha256": {
+      "title": "Configuration Sha256",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "document_id": {
+      "minLength": 1,
+      "title": "Document Id",
+      "type": "string"
+    },
+    "document_sha256": {
+      "title": "Document Sha256",
+      "type": "string"
+    },
+    "parser_name": {
+      "title": "Parser Name",
+      "type": "string"
+    },
+    "parser_version": {
+      "title": "Parser Version",
+      "type": "string"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "artifact_id",
+    "document_id",
+    "document_sha256",
+    "parser_name",
+    "parser_version",
+    "configuration_sha256",
+    "artifact_sha256",
+    "created_at",
+    "status"
+  ],
+  "title": "ParseArtifact",
+  "type": "object",
+  "x-schema-version": "1.0.0"
+}

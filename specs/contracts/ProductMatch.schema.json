@@ -1,0 +1,86 @@
+{
+  "$id": "urn:scope3:contracts:1.0.0:ProductMatch",
+  "additionalProperties": false,
+  "properties": {
+    "candidate_variant_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Candidate Variant Ids",
+      "type": "array"
+    },
+    "citation_ids": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Citation Ids",
+      "type": "array"
+    },
+    "confidence": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Confidence"
+    },
+    "decision_event_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Decision Event Id"
+    },
+    "ledger_row_id": {
+      "minLength": 1,
+      "title": "Ledger Row Id",
+      "type": "string"
+    },
+    "match_basis": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Match Basis",
+      "type": "array"
+    },
+    "match_status": {
+      "title": "Match Status",
+      "type": "string"
+    },
+    "selected_variant_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selected Variant Id"
+    }
+  },
+  "required": [
+    "ledger_row_id",
+    "candidate_variant_ids",
+    "match_status"
+  ],
+  "title": "ProductMatch",
+  "type": "object",
+  "x-schema-version": "1.0.0"
+}

@@ -1,0 +1,164 @@
+{
+  "$defs": {
+    "DocumentCategory": {
+      "enum": [
+        "construction_epd",
+        "it_equipment_pcf",
+        "unknown"
+      ],
+      "title": "DocumentCategory",
+      "type": "string"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.0.0:DocumentRegistry",
+  "additionalProperties": false,
+  "properties": {
+    "artifact_uri": {
+      "title": "Artifact Uri",
+      "type": "string"
+    },
+    "byte_length": {
+      "minimum": 0,
+      "title": "Byte Length",
+      "type": "integer"
+    },
+    "document_category": {
+      "$ref": "#/$defs/DocumentCategory"
+    },
+    "document_id": {
+      "minLength": 1,
+      "title": "Document Id",
+      "type": "string"
+    },
+    "ingested_at": {
+      "format": "date-time",
+      "title": "Ingested At",
+      "type": "string"
+    },
+    "issuer": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Issuer"
+    },
+    "manufacturer": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Manufacturer"
+    },
+    "media_type": {
+      "title": "Media Type",
+      "type": "string"
+    },
+    "original_filename": {
+      "title": "Original Filename",
+      "type": "string"
+    },
+    "parse_status": {
+      "title": "Parse Status",
+      "type": "string"
+    },
+    "parser_name": {
+      "title": "Parser Name",
+      "type": "string"
+    },
+    "parser_version": {
+      "title": "Parser Version",
+      "type": "string"
+    },
+    "product_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Product Model"
+    },
+    "sha256": {
+      "title": "Sha256",
+      "type": "string"
+    },
+    "source_uri": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Uri"
+    },
+    "standard_or_method": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Standard Or Method"
+    },
+    "supersedes_document_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Supersedes Document Id"
+    },
+    "upload_actor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upload Actor"
+    }
+  },
+  "required": [
+    "document_id",
+    "sha256",
+    "original_filename",
+    "media_type",
+    "byte_length",
+    "ingested_at",
+    "document_category",
+    "parser_name",
+    "parser_version",
+    "parse_status",
+    "artifact_uri"
+  ],
+  "title": "DocumentRegistry",
+  "type": "object",
+  "x-schema-version": "1.0.0"
+}

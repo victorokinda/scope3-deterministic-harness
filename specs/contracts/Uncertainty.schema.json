@@ -1,0 +1,51 @@
+{
+  "$id": "urn:scope3:contracts:1.0.0:Uncertainty",
+  "additionalProperties": false,
+  "properties": {
+    "affected_field_paths": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Affected Field Paths",
+      "type": "array"
+    },
+    "alternatives": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Alternatives",
+      "type": "array"
+    },
+    "citation_ids": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Citation Ids",
+      "type": "array"
+    },
+    "code": {
+      "title": "Code",
+      "type": "string"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "severity": {
+      "title": "Severity",
+      "type": "string"
+    }
+  },
+  "required": [
+    "code",
+    "severity",
+    "message",
+    "affected_field_paths"
+  ],
+  "title": "Uncertainty",
+  "type": "object",
+  "x-schema-version": "1.0.0"
+}
