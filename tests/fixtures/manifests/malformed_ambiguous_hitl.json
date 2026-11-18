@@ -1,0 +1,21 @@
+{
+  "category": "construction",
+  "corpus": "synthetic_contract_cases",
+  "description": "malformed coordinate and ambiguous boundary requiring HITL",
+  "expected": {
+    "expected_exception": "ERR_VALIDATION",
+    "triage": "BLOCKED"
+  },
+  "fixture_id": "malformed_ambiguous_hitl",
+  "schema_version": "1.0.0",
+  "source_citations": [
+    {
+      "citation_id": "malformed_ambiguous_hitl-citation",
+      "synthetic_stub": true,
+      "text": "SYNTHETIC SOURCE STUB \u2014 not real EPD/PCF evidence"
+    }
+  ],
+  "source_hash": null,
+  "split": "unit",
+  "synthetic": true
+}

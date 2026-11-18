@@ -1,0 +1,21 @@
+{
+  "category": "it_equipment",
+  "corpus": "synthetic_contract_cases",
+  "description": "multiple product variants and PCF scenarios without unique selection",
+  "expected": {
+    "expected_exception": "ERR_CALCULATION_BLOCKED",
+    "triage": "BLOCKED"
+  },
+  "fixture_id": "multi_product_pcf_scenario_ambiguity",
+  "schema_version": "1.0.0",
+  "source_citations": [
+    {
+      "citation_id": "multi_product_pcf_scenario_ambiguity-citation",
+      "synthetic_stub": true,
+      "text": "SYNTHETIC SOURCE STUB \u2014 not real EPD/PCF evidence"
+    }
+  ],
+  "source_hash": null,
+  "split": "unit",
+  "synthetic": true
+}

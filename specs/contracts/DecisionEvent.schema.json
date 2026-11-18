@@ -1,0 +1,153 @@
+{
+  "$defs": {
+    "TriageState": {
+      "enum": [
+        "NEW",
+        "AUTO_ACCEPTED",
+        "BLOCKED",
+        "IN_REVIEW",
+        "REVIEWED_APPROVED",
+        "REVIEWED_ABSTAINED",
+        "CALCULATED"
+      ],
+      "title": "TriageState",
+      "type": "string"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.0.0:DecisionEvent",
+  "additionalProperties": false,
+  "properties": {
+    "actor_id": {
+      "title": "Actor Id",
+      "type": "string"
+    },
+    "actor_type": {
+      "title": "Actor Type",
+      "type": "string"
+    },
+    "case_id": {
+      "minLength": 1,
+      "title": "Case Id",
+      "type": "string"
+    },
+    "event_id": {
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "event_type": {
+      "title": "Event Type",
+      "type": "string"
+    },
+    "evidence_ids": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Evidence Ids",
+      "type": "array"
+    },
+    "field_paths": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Field Paths",
+      "type": "array"
+    },
+    "new_state_hash": {
+      "title": "New State Hash",
+      "type": "string"
+    },
+    "parent_event_ids": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Parent Event Ids",
+      "type": "array"
+    },
+    "prior_event_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Prior Event Id"
+    },
+    "prior_state": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TriageState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "prior_state_hash": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Prior State Hash"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "rationale": {
+      "title": "Rationale",
+      "type": "string"
+    },
+    "reason_code": {
+      "title": "Reason Code",
+      "type": "string"
+    },
+    "resulting_state": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TriageState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event_id",
+    "event_type",
+    "case_id",
+    "project_id",
+    "actor_type",
+    "actor_id",
+    "timestamp",
+    "new_state_hash",
+    "reason_code",
+    "rationale"
+  ],
+  "title": "DecisionEvent",
+  "type": "object",
+  "x-schema-version": "1.0.0"
+}

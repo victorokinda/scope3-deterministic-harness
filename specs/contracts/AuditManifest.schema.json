@@ -1,0 +1,92 @@
+{
+  "$id": "urn:scope3:contracts:1.0.0:AuditManifest",
+  "additionalProperties": false,
+  "properties": {
+    "calculation_result_ids": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Calculation Result Ids",
+      "type": "array"
+    },
+    "canonicalization": {
+      "title": "Canonicalization",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "decision_event_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Decision Event Ids",
+      "type": "array"
+    },
+    "ledger_row_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Ledger Row Ids",
+      "type": "array"
+    },
+    "manifest_id": {
+      "minLength": 1,
+      "title": "Manifest Id",
+      "type": "string"
+    },
+    "manifest_sha256": {
+      "title": "Manifest Sha256",
+      "type": "string"
+    },
+    "manifest_version": {
+      "title": "Manifest Version",
+      "type": "string"
+    },
+    "prior_manifest_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Prior Manifest Sha256"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "source_document_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Source Document Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "manifest_id",
+    "manifest_version",
+    "created_at",
+    "project_id",
+    "source_document_ids",
+    "ledger_row_ids",
+    "decision_event_ids",
+    "manifest_sha256",
+    "canonicalization"
+  ],
+  "title": "AuditManifest",
+  "type": "object",
+  "x-schema-version": "1.0.0"
+}
