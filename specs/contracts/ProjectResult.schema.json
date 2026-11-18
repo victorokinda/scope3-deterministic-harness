@@ -1,0 +1,177 @@
+{
+  "$defs": {
+    "CalculationMethod": {
+      "enum": [
+        "supplier_specific",
+        "hybrid",
+        "average_data",
+        "spend_based",
+        "unknown"
+      ],
+      "title": "CalculationMethod",
+      "type": "string"
+    },
+    "CalculationTrace": {
+      "additionalProperties": false,
+      "properties": {
+        "calculator_version": {
+          "title": "Calculator Version",
+          "type": "string"
+        },
+        "formula": {
+          "title": "Formula",
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "object"
+        },
+        "operations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Operations",
+          "type": "array"
+        },
+        "output_unit": {
+          "title": "Output Unit",
+          "type": "string"
+        },
+        "output_value": {
+          "title": "Output Value",
+          "type": "string"
+        },
+        "source_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Source Ids",
+          "type": "array"
+        },
+        "trace_id": {
+          "minLength": 1,
+          "title": "Trace Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trace_id",
+        "formula",
+        "inputs",
+        "operations",
+        "output_value",
+        "output_unit",
+        "source_ids",
+        "calculator_version"
+      ],
+      "title": "CalculationTrace",
+      "type": "object"
+    },
+    "LineCalculationResult": {
+      "additionalProperties": false,
+      "properties": {
+        "calculation_method": {
+          "$ref": "#/$defs/CalculationMethod"
+        },
+        "ledger_row_id": {
+          "minLength": 1,
+          "title": "Ledger Row Id",
+          "type": "string"
+        },
+        "reporting_year": {
+          "title": "Reporting Year",
+          "type": "integer"
+        },
+        "scope_category": {
+          "$ref": "#/$defs/ScopeCategory"
+        },
+        "total_kg_co2e": {
+          "title": "Total Kg Co2E",
+          "type": "string"
+        },
+        "total_metric_ton_co2e": {
+          "title": "Total Metric Ton Co2E",
+          "type": "string"
+        },
+        "trace": {
+          "$ref": "#/$defs/CalculationTrace"
+        }
+      },
+      "required": [
+        "ledger_row_id",
+        "scope_category",
+        "reporting_year",
+        "calculation_method",
+        "total_kg_co2e",
+        "total_metric_ton_co2e",
+        "trace"
+      ],
+      "title": "LineCalculationResult",
+      "type": "object"
+    },
+    "ScopeCategory": {
+      "enum": [
+        "scope3_category_1_purchased_goods_services",
+        "scope3_category_2_capital_goods",
+        "unknown"
+      ],
+      "title": "ScopeCategory",
+      "type": "string"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.1.0:ProjectResult",
+  "additionalProperties": false,
+  "properties": {
+    "calculator_version": {
+      "title": "Calculator Version",
+      "type": "string"
+    },
+    "category_totals_kg_co2e": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Category Totals Kg Co2E",
+      "type": "object"
+    },
+    "line_results": {
+      "items": {
+        "$ref": "#/$defs/LineCalculationResult"
+      },
+      "title": "Line Results",
+      "type": "array"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "reporting_year": {
+      "title": "Reporting Year",
+      "type": "integer"
+    },
+    "total_kg_co2e": {
+      "title": "Total Kg Co2E",
+      "type": "string"
+    },
+    "total_metric_ton_co2e": {
+      "title": "Total Metric Ton Co2E",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "reporting_year",
+    "total_kg_co2e",
+    "total_metric_ton_co2e",
+    "category_totals_kg_co2e",
+    "line_results",
+    "calculator_version"
+  ],
+  "title": "ProjectResult",
+  "type": "object",
+  "x-schema-version": "1.1.0"
+}

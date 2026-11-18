@@ -1,0 +1,142 @@
+{
+  "$defs": {
+    "CanonicalUnit": {
+      "enum": [
+        "kg",
+        "g",
+        "metric_ton",
+        "m^2",
+        "m^3",
+        "piece",
+        "linear_meter",
+        "kWh",
+        "kg_CO2e",
+        "metric_ton_CO2e",
+        "unknown"
+      ],
+      "title": "CanonicalUnit",
+      "type": "string"
+    },
+    "EpistemicStatus": {
+      "enum": [
+        "reported",
+        "inferred_mapping",
+        "reviewer_confirmed",
+        "unknown"
+      ],
+      "title": "EpistemicStatus",
+      "type": "string"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.1.0:ConversionProperty",
+  "additionalProperties": false,
+  "properties": {
+    "citation_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Citation Ids",
+      "type": "array"
+    },
+    "denominator_unit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CanonicalUnit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "epistemic_status": {
+      "$ref": "#/$defs/EpistemicStatus"
+    },
+    "mapping_status": {
+      "title": "Mapping Status",
+      "type": "string"
+    },
+    "numerator_unit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CanonicalUnit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "product_scope": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Product Scope"
+    },
+    "property_id": {
+      "minLength": 1,
+      "title": "Property Id",
+      "type": "string"
+    },
+    "property_name_canonical": {
+      "title": "Property Name Canonical",
+      "type": "string"
+    },
+    "property_name_raw": {
+      "title": "Property Name Raw",
+      "type": "string"
+    },
+    "unit_raw": {
+      "title": "Unit Raw",
+      "type": "string"
+    },
+    "value": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Value"
+    },
+    "value_raw": {
+      "title": "Value Raw",
+      "type": "string"
+    },
+    "variant_scope": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Variant Scope"
+    }
+  },
+  "required": [
+    "property_id",
+    "property_name_raw",
+    "property_name_canonical",
+    "value_raw",
+    "unit_raw",
+    "citation_ids",
+    "mapping_status",
+    "epistemic_status"
+  ],
+  "title": "ConversionProperty",
+  "type": "object",
+  "x-schema-version": "1.1.0"
+}

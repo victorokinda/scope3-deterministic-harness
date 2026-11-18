@@ -1,0 +1,148 @@
+"""Versioned offline unit registry; Decimal is authoritative for arithmetic."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal, localcontext
+from functools import lru_cache
+from typing import Any
+
+from pint import UnitRegistry as PintUnitRegistry
+
+from ..exceptions import calculation_error
+from ..models.enums import ExceptionCode
+from ..models.extraction import ConversionProperty
+
+REGISTRY_VERSION = "scope3-units-1.0.0"
+DECIMAL_PRECISION = 34
+ALIASES: dict[str, str] = {
+    "kg": "kg",
+    "kilogram": "kg",
+    "kilograms": "kg",
+    "g": "g",
+    "gram": "g",
+    "grams": "g",
+    "metric_ton": "metric_ton",
+    "tonne": "metric_ton",
+    "t": "metric_ton",
+    "m2": "m^2",
+    "m²": "m^2",
+    "m^2": "m^2",
+    "m3": "m^3",
+    "m³": "m^3",
+    "m^3": "m^3",
+    "piece": "piece",
+    "pieces": "piece",
+    "unit": "piece",
+    "linear_meter": "linear_meter",
+    "m": "linear_meter",
+    "kwh": "kWh",
+    "kWh": "kWh",
+    "kg_co2e": "kg_CO2e",
+    "kg CO2e": "kg_CO2e",
+    "metric_ton_co2e": "metric_ton_CO2e",
+    "t CO2e": "metric_ton_CO2e",
+}
+
+
+@dataclass(frozen=True)
+class MappedUnit:
+    raw: str
+    canonical: str
+    event: str
+
+
+def map_unit(raw: str) -> MappedUnit:
+    key = raw.strip()
+    canonical = ALIASES.get(key, ALIASES.get(key.casefold()))
+    if canonical is None:
+        raise calculation_error(
+            ExceptionCode.ERR_UNIT_UNKNOWN,
+            f"Unknown unit alias: {raw!r}",
+            remediation="Provide an evidenced explicit unit mapping.",
+        )
+    return MappedUnit(raw, canonical, "unit-map:" + canonical)
+
+
+@lru_cache(maxsize=1)
+def _pint_registry() -> Any:
+    registry: Any = PintUnitRegistry(
+        None, autoconvert_offset_to_baseunit=False, on_redefinition="raise"
+    )
+    definitions = (
+        "meter = [length] = m",
+        "m2 = meter ** 2 = m^2",
+        "m3 = meter ** 3 = m^3",
+        "kg = [mass] = kilogram",
+        "g = 0.001 * kg = gram",
+        "metric_ton = 1000 * kg",
+        "piece = [count]",
+        "linear_meter = meter",
+        "kWh = [energy]",
+        "kg_CO2e = kg",
+        "metric_ton_CO2e = 1000 * kg_CO2e",
+    )
+    for definition in definitions:
+        registry.define(definition)
+    return registry
+
+
+class UnitRegistry:
+    def __init__(self, conversion_properties: Sequence[ConversionProperty] = ()) -> None:
+        self.pint: Any = _pint_registry()
+        self.conversion_properties = tuple(conversion_properties)
+
+    @staticmethod
+    def validate_factor_unit(unit: str) -> None:
+        if any(token in unit for token in ("degC", "degree_Celsius", "degF", "degree_Fahrenheit")):
+            raise calculation_error(
+                ExceptionCode.ERR_UNIT_INCOMPATIBLE,
+                "Affine temperature units are not valid calculation units.",
+                remediation="Use a supported linear physical or emissions unit.",
+            )
+
+
+def convert_activity(value: Decimal, source: str, target: str) -> Decimal:
+    source_map, target_map = map_unit(source), map_unit(target)
+    validate_dimensions(source, target)
+    factors = {"kg": Decimal(1), "g": Decimal("0.001"), "metric_ton": Decimal(1000)}
+    if source_map.canonical == target_map.canonical:
+        return value
+    if source_map.canonical in factors and target_map.canonical in factors:
+        with localcontext() as context:
+            context.prec = DECIMAL_PRECISION
+            return value * factors[source_map.canonical] / factors[target_map.canonical]
+    if {source_map.canonical, target_map.canonical} == {"kg_CO2e", "metric_ton_CO2e"}:
+        return value / Decimal(1000) if source_map.canonical == "kg_CO2e" else value * Decimal(1000)
+    raise calculation_error(
+        ExceptionCode.ERR_UNIT_INCOMPATIBLE,
+        f"Incompatible units: {source} to {target}.",
+        remediation="Supply a compatible unit or an evidenced product-scoped bridge.",
+    )
+
+
+def validate_dimensions(source: str, target: str) -> None:
+    registry = _pint_registry()
+    source_unit = map_unit(source).canonical
+    target_unit = map_unit(target).canonical
+    try:
+        if (
+            registry.parse_units(source_unit).dimensionality
+            != registry.parse_units(target_unit).dimensionality
+        ):
+            raise calculation_error(
+                ExceptionCode.ERR_UNIT_INCOMPATIBLE,
+                f"Pint dimensions differ for {source} and {target}.",
+                remediation="Use dimensionally compatible units or a cited bridge.",
+            )
+    except (AttributeError, KeyError, ValueError) as exc:
+        raise calculation_error(
+            ExceptionCode.ERR_UNIT_UNKNOWN,
+            f"Unit registry cannot resolve {source} or {target}.",
+            remediation="Add an explicit versioned alias and registry definition.",
+        ) from exc
+
+
+def multiply_decimal(left: Decimal, right: Decimal) -> Decimal:
+    with localcontext() as context:
+        context.prec = DECIMAL_PRECISION
+        return left * right

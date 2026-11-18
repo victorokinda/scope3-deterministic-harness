@@ -44,6 +44,7 @@ class SelectedMetric(CalculationStrict):
     boundary_raw: str
     boundary_canonical: str  # standard module set or explicitly reported PCF boundary
     scenario_id: str
+    product_id: str
     product_variant_id: str
     citation_ids: tuple[str, ...]
     selection_event_id: str
@@ -163,7 +164,8 @@ Dimensional conversions:
 | m2 | kg | no | areal mass kg/m2 |
 | m3 | kg | no | density kg/m3 |
 | piece | kg | no | mass kg/piece |
-| linear meter | kg or piece | no | line mass kg/m or explicit count-per-length |
+| linear meter | kg | no | line mass kg/m |
+| linear meter | piece | no | cited, product/variant-scoped count-per-length `piece/m` or `piece/linear_meter` |
 | any incompatible dimension | any | no | reject; no guessed factor |
 
 The registry must reject offset, affine, or context-dependent conversions for activity/emission factors unless separately specified. Pint verifies dimensionality; Decimal arithmetic performs final multiplication/conversion under a pinned context. If Pint quantity magnitude is used internally, conversion to Decimal must be tested and deterministic.
@@ -184,7 +186,7 @@ For compatible activity `q` and selected factor `EF` expressed per denominator u
 `line_kgCO2e = converted_activity × EF_kgCO2e_per_denominator_unit`  
 `line_tCO2e = line_kgCO2e / 1000`
 
-For mass bridges: `kg = m2 × (kg/m2)` or `kg = m3 × (kg/m3)`; then apply a kg-based factor. Bridges must be source-supported and specific to the selected variant. Multi-hop conversion uses explicit, ordered bridge records with dimensional checks at every step. No bridge extrapolation between variants without a logged, justified human decision.
+For mass bridges: `kg = m2 × (kg/m2)` or `kg = m3 × (kg/m3)`; then apply a kg-based factor. A linear-meter activity may convert to piece only through a cited, product/variant-scoped count-per-length property (`piece/m` or `piece/linear_meter`); then apply a per-piece factor. Bridge records must state numerator and denominator units, evidence citations, product scope, and variant scope. Multi-hop conversion uses explicit, ordered bridge records with dimensional checks at every step. No bridge extrapolation between variants without a logged, justified human decision.
 
 ### 4.3 Category boundary and annual recognition
 

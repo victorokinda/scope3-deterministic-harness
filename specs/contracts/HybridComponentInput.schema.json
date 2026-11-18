@@ -1,0 +1,130 @@
+{
+  "$id": "urn:scope3:contracts:1.1.0:HybridComponentInput",
+  "additionalProperties": false,
+  "properties": {
+    "allocation_basis": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Allocation Basis"
+    },
+    "allocation_fraction": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Allocation Fraction"
+    },
+    "citation_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Citation Ids",
+      "type": "array"
+    },
+    "component_id": {
+      "minLength": 1,
+      "title": "Component Id",
+      "type": "string"
+    },
+    "component_type": {
+      "title": "Component Type",
+      "type": "string"
+    },
+    "coverage_key": {
+      "title": "Coverage Key",
+      "type": "string"
+    },
+    "decision_event_id": {
+      "minLength": 1,
+      "title": "Decision Event Id",
+      "type": "string"
+    },
+    "emission_factor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Emission Factor"
+    },
+    "emission_factor_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Emission Factor Id"
+    },
+    "factor_boundary_status": {
+      "title": "Factor Boundary Status",
+      "type": "string"
+    },
+    "factor_unit": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Factor Unit"
+    },
+    "quality_metadata": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Quality Metadata",
+      "type": "object"
+    },
+    "source_type": {
+      "title": "Source Type",
+      "type": "string"
+    },
+    "unit": {
+      "title": "Unit",
+      "type": "string"
+    },
+    "value_or_quantity": {
+      "title": "Value Or Quantity",
+      "type": "string"
+    }
+  },
+  "required": [
+    "component_id",
+    "component_type",
+    "value_or_quantity",
+    "unit",
+    "coverage_key",
+    "source_type",
+    "factor_boundary_status",
+    "quality_metadata",
+    "citation_ids",
+    "decision_event_id"
+  ],
+  "title": "HybridComponentInput",
+  "type": "object",
+  "x-schema-version": "1.1.0"
+}
