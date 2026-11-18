@@ -70,3 +70,6 @@ warn_unused_configs = true
 show_error_codes = true
 files = ["src"]
 plugins = ["pydantic.mypy"]
+# Resolve the project's `src.*` package from this checkout before site-packages.
+mypy_path = "$MYPY_CONFIG_FILE_DIR"
+explicit_package_bases = true
