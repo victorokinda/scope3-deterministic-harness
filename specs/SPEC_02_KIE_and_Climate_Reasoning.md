@@ -7,6 +7,8 @@
 
 **Supporting Tier 3A requirements:** Stage 2 semantic extraction and Stage 3 judge/repair; requirements `Q09_PILOT_SCOPE`, `Q09_USER_PURPOSE`, `Q10_BENCHMARKS` and shared category reasoning .
 
+**Implementation serialization decisions:** See [`EXTRACTION_CONTRACT_DECISIONS.md`](EXTRACTION_CONTRACT_DECISIONS.md) for the Phase 3 model split, pinned provider configuration, versioned skill files, and traceability links. Those choices implement this contract and do not replace it.
+
 ## 1. Purpose and stage boundary
 
 KIE turns source layout and user context into evidence-grounded typed claims. It may transcribe, normalize unambiguous notation, classify indicators/boundaries/units, propose product matches, and abstain. It must not perform arithmetic or silently choose among variants, scenarios, or incompatible boundaries. It passes only validated extraction plus explicit decision references to SPEC_03.

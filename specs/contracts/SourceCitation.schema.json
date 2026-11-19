@@ -1,6 +1,7 @@
 {
-  "$id": "urn:scope3:contracts:1.0.0:SourceCitation",
+  "$id": "urn:scope3:contracts:1.1.0:SourceCitation",
   "additionalProperties": false,
+  "description": "Evidence pointer aligned with SPEC_01 §4 and SPEC_02 §3.",
   "properties": {
     "bbox": {
       "anyOf": [
@@ -35,6 +36,24 @@
       "title": "Citation Id",
       "type": "string"
     },
+    "column_index": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Column Index"
+    },
+    "coordinate_space": {
+      "default": "pdf_points_unrotated_top_left",
+      "title": "Coordinate Space",
+      "type": "string"
+    },
     "document_id": {
       "minLength": 1,
       "title": "Document Id",
@@ -43,6 +62,19 @@
     "document_sha256": {
       "title": "Document Sha256",
       "type": "string"
+    },
+    "element_id": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Element Id"
     },
     "html_content_sha256": {
       "anyOf": [
@@ -68,6 +100,18 @@
       "default": null,
       "title": "Html Url"
     },
+    "page_height": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Page Height"
+    },
     "page_number": {
       "anyOf": [
         {
@@ -81,7 +125,37 @@
       "default": null,
       "title": "Page Number"
     },
+    "page_width": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Page Width"
+    },
+    "row_index": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Row Index"
+    },
     "source_artifact_id": {
+      "minLength": 1,
+      "title": "Source Artifact Id",
+      "type": "string"
+    },
+    "table_id": {
       "anyOf": [
         {
           "minLength": 1,
@@ -92,7 +166,7 @@
         }
       ],
       "default": null,
-      "title": "Source Artifact Id"
+      "title": "Table Id"
     },
     "text_excerpt": {
       "title": "Text Excerpt",
@@ -127,9 +201,10 @@
     "citation_id",
     "document_id",
     "document_sha256",
+    "source_artifact_id",
     "text_excerpt"
   ],
   "title": "SourceCitation",
   "type": "object",
-  "x-schema-version": "1.0.0"
+  "x-schema-version": "1.1.0"
 }

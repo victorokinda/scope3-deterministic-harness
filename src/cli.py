@@ -15,21 +15,112 @@ from .contracts import build_json_schemas, validate_contract_bundle
 from .exceptions import ContractError
 from .ingestion.cache import ParseCache, build_parse_artifact
 from .ingestion.ledger import load_ledger
-from .ingestion.parsers import DoclingParser, DocumentParser, PyMuPDFParser
+from .ingestion.parsers import (
+    DoclingParser,
+    DocumentParser,
+    LayoutBlock,
+    ParsedDocument,
+    ParsedPage,
+    PyMuPDFParser,
+)
 from .ingestion.registry import DocumentRegistryStore
 from .ingestion.sources import read_captured_html, read_xlsx
 from .models.calculation import ActivityInput, SelectedMetric
+from .models.config import ModelConfig
 from .models.enums import CalculationMethod, DocumentCategory, ScopeCategory
 
 app = typer.Typer(no_args_is_help=True, invoke_without_command=True)
 contracts_app = typer.Typer(no_args_is_help=True, invoke_without_command=True)
 calc_app = typer.Typer(no_args_is_help=True)
 ingest_app = typer.Typer(no_args_is_help=True)
+extract_app = typer.Typer(no_args_is_help=True)
 app.add_typer(contracts_app, name="contracts")
 app.add_typer(calc_app, name="calc")
 app.add_typer(ingest_app, name="ingest")
+app.add_typer(extract_app, name="extract")
 VERSION = "0.1.0"
 MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
+
+
+@extract_app.command("fixture")
+def extract_fixture(
+    fixture_id: str,
+    offline: bool = typer.Option(False, "--offline"),
+) -> None:
+    """Run a versioned local extraction fixture through schema and grounding gates."""
+    if not offline:
+        typer.echo("fixture execution requires --offline", err=True)
+        raise typer.Exit(code=2)
+    if fixture_id != "clean-a1-a3":
+        typer.echo(f"Unknown extraction fixture: {fixture_id}", err=True)
+        raise typer.Exit(code=2)
+    from .extraction.client import MockExtractionClient, extract
+    from .extraction.profiles import ExtractionProfile
+    from .extraction.skills import select_skill
+
+    excerpt = "GWP-total A1-A3 1.25 kg CO2e/m2"
+    document = ParsedDocument(
+        document_id="synthetic-clean-a1-a3",
+        document_sha256="a" * 64,
+        parser_name="fixture",
+        parser_version="1.0.0",
+        configuration={},
+        pages=(
+            ParsedPage(1, "612", "792", 0, (LayoutBlock("fixture-block-1", "text", excerpt, 1),)),
+        ),
+        metadata={"fixture_status": "synthetic"},
+    )
+    profile = ExtractionProfile(
+        profile_id="fixture-construction",
+        version="1.0.0",
+        purpose="offline contract smoke fixture",
+        requested_fields=("lifecycle_values",),
+    )
+    payload = {
+        "lifecycle_values": [
+            {
+                "value_id": "fixture-value-1",
+                "indicator_raw": "GWP-total",
+                "indicator_canonical": "GWP-total",
+                "module_raw": "A1-A3",
+                "module_canonical": "A1-A3",
+                "value_raw": "1.25",
+                "value": "1.25",
+                "unit_raw": "kg CO2e/m2",
+                "unit_canonical": "kg_CO2e/m^2",
+                "product_variant_id": "fixture-variant",
+                "scenario_id": "reported",
+                "citation_ids": ["fixture-citation-1"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            }
+        ],
+        "citations": [
+            {
+                "citation_id": "fixture-citation-1",
+                "document_id": document.document_id,
+                "document_sha256": document.document_sha256,
+                "source_artifact_id": "fixture-parse-1",
+                "page_number": 1,
+                "element_id": "fixture-block-1",
+                "text_excerpt": excerpt,
+            }
+        ],
+        "validation_status": "synthetic_fixture_validated",
+        "composite_confidence": "1",
+    }
+    config = ModelConfig(provider="mock", model_id="fixture", model_version="1.0.0", seed=None)
+    result = extract(
+        document,
+        profile,
+        select_skill(DocumentCategory.CONSTRUCTION_EPD),
+        config,
+        client=MockExtractionClient(payload),
+    )
+    typer.echo(
+        f"fixture={fixture_id} extraction={result.extraction_id} "
+        f"claims={len(result.lifecycle_values)} synthetic=true"
+    )
 
 
 def _cache_capture(
