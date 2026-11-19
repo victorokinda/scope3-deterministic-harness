@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
+from importlib import import_module
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -222,7 +223,7 @@ class PyMuPDFParser:
     def __init__(self, *, minimum_native_chars: int = 8) -> None:
         self.minimum_native_chars = minimum_native_chars
         try:
-            import pymupdf as fitz
+            fitz = import_module("pymupdf")
         except ImportError as exc:
             raise _parse_error(
                 ExceptionCode.PARSE_FAILED,
@@ -237,7 +238,7 @@ class PyMuPDFParser:
 
     def parse(self, path: Path, *, document_id: str, document_sha256: str) -> ParsedDocument:
         try:
-            import pymupdf as fitz
+            fitz = import_module("pymupdf")
         except ImportError as exc:
             raise _parse_error(
                 ExceptionCode.PARSE_FAILED,
