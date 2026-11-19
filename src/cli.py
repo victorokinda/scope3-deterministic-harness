@@ -123,6 +123,55 @@ def extract_fixture(
     )
 
 
+@app.command("validate-case")
+def validate_case(fixture: Path) -> None:
+    """Validate a local JSON case fixture and report score, gates, and route."""
+    from .triage.router import route_case
+    from .verification.judge import judge_extraction
+    from .verification.validators import ValidationContext
+
+    if not fixture.is_file():
+        typer.echo(f"Case fixture does not exist: {fixture}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        payload = json.loads(fixture.read_text(encoding="utf-8"))
+        extraction = payload["extraction"]
+        facts = payload.get("validation_facts", {})
+        if not isinstance(extraction, dict) or not isinstance(facts, dict):
+            raise ValueError("fixture extraction and validation_facts must be objects")
+        judge_result = judge_extraction(
+            extraction,
+            context=ValidationContext(
+                facts={str(key): value is True for key, value in facts.items()},
+                required_fields=tuple(payload.get("required_fields", ())),
+            ),
+        )
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        typer.echo(f"Invalid case fixture: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    decision = route_case(judge_result.rubric, judge_result.validation)
+    typer.echo(f"case={payload.get('case_id', fixture.stem)}")
+    typer.echo(f"rubric_version={judge_result.rubric.rubric_version}")
+    typer.echo(
+        "theta="
+        + str(judge_result.rubric.theta)
+        + " "
+        + json.dumps(
+            {key: str(value) for key, value in judge_result.rubric.component_scores.items()},
+            sort_keys=True,
+        )
+    )
+    for check in judge_result.validation.checks:
+        typer.echo(
+            f"gate={check.check_id} passed={str(check.passed).lower()} "
+            f"hard={str(check.hard_gate).lower()}"
+        )
+    for criterion in judge_result.criteria:
+        typer.echo(f"criterion={criterion.criterion_id} status={criterion.status}")
+    typer.echo(f"retries=0 final_state={decision.state}")
+    typer.echo(f"calculation_allowed={str(decision.calculation_allowed).lower()}")
+
+
 def _cache_capture(
     cache: ParseCache,
     *,

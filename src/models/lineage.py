@@ -26,15 +26,17 @@ class DecisionEvent(StrictModel):
     def _transition_allowed(cls, prior: TriageState, result: TriageState) -> bool:
         transitions = {
             TriageState.NEW: {
-                TriageState.AUTO_ACCEPTED,
+                TriageState.AUTO_PASSED,
+                TriageState.NEEDS_REVIEW,
                 TriageState.BLOCKED,
                 TriageState.IN_REVIEW,
             },
-            TriageState.AUTO_ACCEPTED: {
+            TriageState.AUTO_PASSED: {
                 TriageState.BLOCKED,
                 TriageState.IN_REVIEW,
                 TriageState.CALCULATED,
             },
+            TriageState.NEEDS_REVIEW: {TriageState.IN_REVIEW, TriageState.BLOCKED},
             TriageState.BLOCKED: {
                 TriageState.IN_REVIEW,
                 TriageState.REVIEWED_APPROVED,
