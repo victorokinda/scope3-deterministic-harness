@@ -47,6 +47,7 @@ data/procurement_ledgers/*
 data/parsed_cache/*
 !data/parsed_cache/README.md
 !data/parsed_cache/.gitkeep
+data/document_registry/
 data/ground_truth/*
 !data/ground_truth/README.md
 !data/ground_truth/.gitkeep

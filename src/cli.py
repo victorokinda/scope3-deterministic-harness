@@ -1,6 +1,10 @@
 """Command line entry point for version and contract checks."""
 
+import json
+from dataclasses import asdict
+from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated
 
@@ -8,15 +12,66 @@ import typer
 
 from .calculator.engine import calculate_line
 from .contracts import build_json_schemas, validate_contract_bundle
+from .exceptions import ContractError
+from .ingestion.cache import ParseCache, build_parse_artifact
+from .ingestion.ledger import load_ledger
+from .ingestion.parsers import DoclingParser, DocumentParser, PyMuPDFParser
+from .ingestion.registry import DocumentRegistryStore
+from .ingestion.sources import read_captured_html, read_xlsx
 from .models.calculation import ActivityInput, SelectedMetric
-from .models.enums import CalculationMethod, ScopeCategory
+from .models.enums import CalculationMethod, DocumentCategory, ScopeCategory
 
 app = typer.Typer(no_args_is_help=True, invoke_without_command=True)
 contracts_app = typer.Typer(no_args_is_help=True, invoke_without_command=True)
 calc_app = typer.Typer(no_args_is_help=True)
+ingest_app = typer.Typer(no_args_is_help=True)
 app.add_typer(contracts_app, name="contracts")
 app.add_typer(calc_app, name="calc")
+app.add_typer(ingest_app, name="ingest")
 VERSION = "0.1.0"
+MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
+
+
+def _cache_capture(
+    cache: ParseCache,
+    *,
+    document_sha256: str,
+    parser_name: str,
+    parser_version: str,
+    configuration: dict[str, str],
+    capture: dict[str, object],
+) -> tuple[dict[str, object], bool]:
+    ocr_configuration: dict[str, str] = {}
+    key = cache.cache_key(
+        document_sha256, parser_name, parser_version, configuration, ocr_configuration
+    )
+    existing = cache.get(key)
+    if existing is not None:
+        return existing, True
+    artifact: dict[str, object] = {
+        "schema_version": "1.0.0",
+        "artifact_id": key,
+        "document_sha256": document_sha256,
+        "parser_name": parser_name,
+        "parser_version": parser_version,
+        "configuration": configuration,
+        "configuration_sha256": sha256(
+            json.dumps(
+                {"configuration": configuration, "ocr_configuration": ocr_configuration},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest(),
+        "created_at": datetime.now(UTC).isoformat(),
+        "capture": capture,
+    }
+    artifact["artifact_sha256"] = sha256(
+        json.dumps(artifact, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+    cache.put(key, artifact)
+    return artifact, False
 
 
 @app.callback()
@@ -102,6 +157,219 @@ def calc_fixture(fixture_id: str) -> None:
     typer.echo(
         f"fixture={fixture_id} line={result.ledger_row_id} "
         f"kg_CO2e={result.total_kg_co2e} synthetic=true"
+    )
+
+
+@ingest_app.command("document")
+def ingest_document(
+    path: Path,
+    parser: str = typer.Option("pymupdf", help="PDF parser: pymupdf or docling."),
+    category: str = typer.Option("unknown"),
+    source_url: str | None = typer.Option(
+        None, help="Canonical URL for a previously captured HTML file."
+    ),
+    retrieved_at: str | None = typer.Option(
+        None, help="UTC retrieval timestamp for captured HTML."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    if not path.is_file():
+        typer.echo(f"Input file does not exist: {path}", err=True)
+        raise typer.Exit(code=2)
+    if path.stat().st_size > MAX_DOCUMENT_BYTES:
+        typer.echo(f"Input exceeds the {MAX_DOCUMENT_BYTES}-byte ingestion limit.", err=True)
+        raise typer.Exit(code=2)
+    media = {
+        ".pdf": "application/pdf",
+        ".html": "text/html",
+        ".htm": "text/html",
+        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }.get(path.suffix.casefold())
+    if media is None:
+        typer.echo("Unsupported document format.", err=True)
+        raise typer.Exit(code=2)
+    try:
+        document_category = DocumentCategory(category)
+    except ValueError as exc:
+        typer.echo(f"Unsupported document category: {category}", err=True)
+        raise typer.Exit(code=2) from exc
+    if media == "text/html" and (not source_url or not retrieved_at):
+        typer.echo(
+            "Captured HTML needs --source-url and --retrieved-at. Network fetching is disabled.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    artifact_root = Path("data/parsed_cache")
+    store = DocumentRegistryStore(Path("data/document_registry"))
+    selected_parser: DocumentParser | None = None
+    parser_name, parser_version = "captured-source-adapter", "1"
+    if media == "application/pdf":
+        if parser not in {"pymupdf", "docling"}:
+            typer.echo("parser must be pymupdf or docling", err=True)
+            raise typer.Exit(code=2)
+        try:
+            selected_parser = PyMuPDFParser() if parser == "pymupdf" else DoclingParser()
+        except ContractError as exc:
+            typer.echo(
+                json.dumps(exc.as_dict(), sort_keys=True) if json_output else exc.metadata.message,
+                err=True,
+            )
+            raise typer.Exit(code=3) from exc
+        parser_name = str(selected_parser.name)
+        parser_version = str(selected_parser.version)
+    try:
+        registry, is_new = store.register(
+            path,
+            media_type=media,
+            document_category=document_category.value,
+            source_uri=source_url,
+            upload_actor="local_cli",
+            parser_name=parser_name,
+            parser_version=parser_version,
+        )
+        source_path = store.source_path(registry)
+        digest = registry.sha256
+        if media == "application/pdf":
+            assert selected_parser is not None
+            config = selected_parser.configuration
+            ocr_configuration = {"ocr_enabled": str(parser == "docling").lower()}
+            key = ParseCache.cache_key(
+                digest,
+                parser_name,
+                parser_version,
+                config,
+                ocr_configuration,
+            )
+            cache = ParseCache(artifact_root)
+            artifact = cache.get(key)
+            cache_hit = artifact is not None
+            if artifact is None:
+                parsed = selected_parser.parse(
+                    source_path, document_id=registry.document_id, document_sha256=digest
+                )
+                artifact = build_parse_artifact(parsed, key, ocr_configuration=ocr_configuration)
+                cache.put(key, artifact)
+            payload = {
+                "document": registry.model_dump(mode="json"),
+                "parse_artifact": artifact,
+                "duplicate_document": not is_new,
+                "cache_hit": cache_hit,
+            }
+        elif media == "text/html":
+            assert source_url is not None and retrieved_at is not None
+            captured = read_captured_html(
+                source_path, source_url=source_url, retrieved_at=retrieved_at
+            )
+            cache = ParseCache(artifact_root)
+            artifact, cache_hit = _cache_capture(
+                cache,
+                document_sha256=digest,
+                parser_name="captured-html",
+                parser_version="1.0.0",
+                configuration={"source_url": source_url, "retrieved_at": retrieved_at},
+                capture=asdict(captured),
+            )
+            payload = {
+                "document": registry.model_dump(mode="json"),
+                "parse_artifact": artifact,
+                "duplicate_document": not is_new,
+                "cache_hit": cache_hit,
+            }
+        else:
+            captured_xlsx = read_xlsx(source_path)
+            cache = ParseCache(artifact_root)
+            artifact, cache_hit = _cache_capture(
+                cache,
+                document_sha256=digest,
+                parser_name="captured-xlsx",
+                parser_version="1.0.0",
+                configuration={"mode": "read_only_formula_and_cached_values"},
+                capture=asdict(captured_xlsx),
+            )
+            payload = {
+                "document": registry.model_dump(mode="json"),
+                "parse_artifact": artifact,
+                "duplicate_document": not is_new,
+                "cache_hit": cache_hit,
+            }
+    except ContractError as exc:
+        typer.echo(
+            json.dumps(exc.as_dict(), sort_keys=True) if json_output else exc.metadata.message,
+            err=True,
+        )
+        raise typer.Exit(code=4) from exc
+    if json_output:
+        typer.echo(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+    else:
+        typer.echo(f"document_id={registry.document_id} sha256={digest} duplicate={not is_new}")
+
+
+@ingest_app.command("ledger")
+def ingest_ledger(
+    path: Path,
+    mapping: Annotated[
+        Path,
+        typer.Option(exists=True, dir_okay=False),
+    ] = Path("specs/contracts/ledger_header_map.v1.json"),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    try:
+        result = load_ledger(path, mapping_path=mapping)
+    except ContractError as exc:
+        typer.echo(
+            json.dumps(exc.as_dict(), sort_keys=True) if json_output else exc.metadata.message,
+            err=True,
+        )
+        raise typer.Exit(code=3) from exc
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    payload = {
+        "mapping_id": result.mapping_id,
+        "mapping_version": result.mapping_version,
+        "rows": [row.model_dump(mode="json") for row in result.rows],
+        "errors": [error.__dict__ for error in result.errors],
+    }
+    typer.echo(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        if json_output
+        else (
+            f"rows={len(result.rows)} errors={len(result.errors)} "
+            f"mapping={result.mapping_id}@{result.mapping_version}"
+        )
+    )
+    if result.errors:
+        raise typer.Exit(code=1)
+
+
+@app.command("inspect")
+def inspect_artifact(
+    path: Path | None = None, json_output: bool = typer.Option(False, "--json")
+) -> None:
+    if path is None:
+        artifacts = sorted(Path("data/parsed_cache").glob("*.json"))
+        summary = {"artifact_paths": [str(item) for item in artifacts], "count": len(artifacts)}
+        typer.echo(
+            json.dumps(summary, sort_keys=True)
+            if json_output
+            else f"cached_parse_artifacts={len(artifacts)}"
+        )
+        return
+    if not path.is_file():
+        typer.echo(f"Artifact does not exist: {path}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        typer.echo(f"Artifact is not readable JSON: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False, indent=2)
+        if json_output
+        else (
+            f"artifact={path} "
+            f"keys={','.join(sorted(payload)) if isinstance(payload, dict) else 'non-object'}"
+        )
     )
 
 

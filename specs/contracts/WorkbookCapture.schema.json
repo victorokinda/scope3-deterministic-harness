@@ -1,0 +1,11 @@
+{
+  "$id": "urn:scope3:ingestion:v1:WorkbookCapture",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["workbook_sha256", "cells"],
+  "properties": {
+    "workbook_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "cells": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["sheet", "coordinate", "formula", "displayed_value", "number_format"], "properties": {"sheet": {"type": "string"}, "coordinate": {"type": "string"}, "formula": {"type": ["string", "null"]}, "displayed_value": {"type": ["string", "null"]}, "number_format": {"type": "string"}}}}
+  }
+}

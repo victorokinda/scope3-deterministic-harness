@@ -46,7 +46,7 @@ Task 5's orchestration playbook is available at docs/05_Architect_Orchestration_
 Requirements: Python 3.11+ and uv.
 
     cp .env.example .env   # optional; fill only the provider/model settings you use
-    uv sync --extra dev
+    uv sync --extra dev --extra ingestion
     make test-arch
     make lint
     make typecheck

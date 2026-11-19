@@ -1,0 +1,68 @@
+{
+  "$id": "urn:scope3:ingestion:v1:HtmlCapture",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "content_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "retrieved_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "source_url": {
+      "format": "uri",
+      "type": "string"
+    },
+    "tables": {
+      "items": {
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": "array"
+      },
+      "type": "array"
+    },
+    "text": {
+      "type": "string"
+    },
+    "text_spans": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "column_offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "line_number": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "line_number",
+          "column_offset"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "source_url",
+    "retrieved_at",
+    "content_sha256",
+    "text",
+    "tables",
+    "text_spans"
+  ],
+  "type": "object"
+}

@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.0.0:PageSpanBox",
+  "$id": "urn:scope3:contracts:1.1.0:PageSpanBox",
   "additionalProperties": false,
   "properties": {
     "bbox": {
@@ -22,6 +22,19 @@
       "title": "Bbox",
       "type": "array"
     },
+    "column_index": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Column Index"
+    },
     "coordinate_space": {
       "default": "pdf_points_unrotated_top_left",
       "title": "Coordinate Space",
@@ -31,6 +44,62 @@
       "minLength": 1,
       "title": "Document Id",
       "type": "string"
+    },
+    "element_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Element Id"
+    },
+    "original_bbox": {
+      "anyOf": [
+        {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Original Bbox"
+    },
+    "original_frame": {
+      "default": "pdf_points_unrotated_top_left",
+      "title": "Original Frame",
+      "type": "string"
+    },
+    "original_rotation": {
+      "default": 0,
+      "enum": [
+        0,
+        90,
+        180,
+        270
+      ],
+      "title": "Original Rotation",
+      "type": "integer"
     },
     "page_height": {
       "title": "Page Height",
@@ -44,6 +113,46 @@
     "page_width": {
       "title": "Page Width",
       "type": "string"
+    },
+    "rotation_transform": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rotation Transform"
+    },
+    "row_index": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Row Index"
+    },
+    "table_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Table Id"
     },
     "text_excerpt": {
       "default": "",
@@ -60,5 +169,5 @@
   ],
   "title": "PageSpanBox",
   "type": "object",
-  "x-schema-version": "1.0.0"
+  "x-schema-version": "1.1.0"
 }
