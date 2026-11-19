@@ -12,6 +12,7 @@ venv/
 htmlcov/
 dist/
 build/
+data/runs/
 
 # Local configuration / secrets
 .env

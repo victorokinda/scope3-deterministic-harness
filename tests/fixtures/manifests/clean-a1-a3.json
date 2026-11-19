@@ -1,0 +1,725 @@
+{
+  "@context": {
+    "@version": 1.1,
+    "@vocab": "urn:scope3:vocab:v1#",
+    "contextVersion": "1.0.0"
+  },
+  "@id": "urn:scope3:run:smoke-clean",
+  "@type": "CalculationRun",
+  "canonicalization": "scope3-json-c14n-v1",
+  "caseId": "clean-a1-a3",
+  "createdAt": "2026-11-19T15:47:19.033582+00:00",
+  "eventChainHead": "c5ce32ff1fdec1e2a390be80b530e6e9604e316344aeae3dc979265fa6c3679a",
+  "events": [
+    {
+      "actor_id": "scope3-harness",
+      "actor_type": "system",
+      "affected_outputs": [],
+      "case_id": "clean-a1-a3",
+      "event_hash": "0f702825e6346167e1b54feb43e940b6a2560e67023a0b06da6dcc9c8eac221f",
+      "event_id": "smoke-clean-event-1",
+      "event_type": "source_parse",
+      "evidence_ids": [],
+      "field_paths": [],
+      "new_state_hash": "d4b597f8d8721ba92aedaf2d24166764e78f409149ce3903ed74a7186d592308",
+      "new_values": {
+        "parser": null,
+        "parser_version": null,
+        "source_hashes": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      "parent_event_ids": [],
+      "prior_event_id": null,
+      "prior_state_hash": null,
+      "prior_values": {},
+      "project_id": "clean-project",
+      "rationale": "Offline parser stage completed.",
+      "reason_code": "PIPELINE_STAGE",
+      "timestamp": "2026-11-19T15:47:19.007130Z",
+      "versions": {}
+    },
+    {
+      "actor_id": "scope3-harness",
+      "actor_type": "system",
+      "affected_outputs": [],
+      "case_id": "clean-a1-a3",
+      "event_hash": "9d5e1a6eda14ced21ace826a258c268ce2436f7de1f9c270300abceaabb97eea",
+      "event_id": "smoke-clean-event-2",
+      "event_type": "extraction",
+      "evidence_ids": [],
+      "field_paths": [],
+      "new_state_hash": "5a2ddcd061ca541dd7996b086030b49959c9c544ddfaf80e3954ca04d59a3f3c",
+      "new_values": {
+        "raw_extraction": {
+          "citations": [
+            {
+              "citation_id": "fixture-citation",
+              "document_id": "synthetic-clean-a1-a3",
+              "document_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "document_id": "synthetic-clean-a1-a3",
+          "document_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "extraction_id": "fixture-extraction",
+          "lifecycle_values": [
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "value": "1.25",
+              "value_raw": "1.25"
+            }
+          ]
+        }
+      },
+      "parent_event_ids": [],
+      "prior_event_id": "smoke-clean-event-1",
+      "prior_state_hash": "d4b597f8d8721ba92aedaf2d24166764e78f409149ce3903ed74a7186d592308",
+      "prior_values": {},
+      "project_id": "clean-project",
+      "rationale": "Extraction output retained with source references.",
+      "reason_code": "PIPELINE_STAGE",
+      "timestamp": "2026-11-19T15:47:19.007525Z",
+      "versions": {}
+    },
+    {
+      "actor_id": "scope3-harness",
+      "actor_type": "system",
+      "affected_outputs": [],
+      "case_id": "clean-a1-a3",
+      "event_hash": "43d4300b37bc8f98a1b856b7238c5a7d15e936ef38bf244b2ea0eefa73b49838",
+      "event_id": "smoke-clean-event-3",
+      "event_type": "validation_judge",
+      "evidence_ids": [],
+      "field_paths": [],
+      "new_state_hash": "400491ff9c8265bb7a79810b2c53acf45bb0be000f2c1b9b99e81efb789fa482",
+      "new_values": {
+        "judge_result": {
+          "abstention_codes": [],
+          "criteria": [
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "M",
+              "criterion_id": "M_SOURCE_IDENTITY",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "M",
+              "criterion_id": "M_REQUIRED_METADATA",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "M",
+              "criterion_id": "M_CITATION_RESOLUTION",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "B",
+              "criterion_id": "B_CLAIM_SUPPORT",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "B",
+              "criterion_id": "B_BOUNDARY_UNIT",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "B",
+              "criterion_id": "B_VARIANT_SCENARIO",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "F",
+              "criterion_id": "F_NUMERIC",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "F",
+              "criterion_id": "F_COVERAGE",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "F",
+              "criterion_id": "F_VARIATION",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            },
+            {
+              "citation_ids": [
+                "fixture-citation"
+              ],
+              "component": "F",
+              "criterion_id": "F_DISTINCTION",
+              "critique": "Criterion passed its deterministic evidence check.",
+              "issue_code": null,
+              "repair_instruction": null,
+              "status": "pass"
+            }
+          ],
+          "judge_version": "1.0.0",
+          "retryable": false,
+          "rubric": {
+            "component_scores": {
+              "B": "1.000000",
+              "F": "1.000000",
+              "M": "1.000000"
+            },
+            "criteria": [
+              {
+                "citation_ids": [],
+                "component": "M",
+                "criterion_id": "M_SOURCE_IDENTITY",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "M",
+                "criterion_id": "M_REQUIRED_METADATA",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "M",
+                "criterion_id": "M_CITATION_RESOLUTION",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "B",
+                "criterion_id": "B_CLAIM_SUPPORT",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "B",
+                "criterion_id": "B_BOUNDARY_UNIT",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "B",
+                "criterion_id": "B_VARIANT_SCENARIO",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "F",
+                "criterion_id": "F_NUMERIC",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "F",
+                "criterion_id": "F_COVERAGE",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "F",
+                "criterion_id": "F_VARIATION",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              },
+              {
+                "citation_ids": [],
+                "component": "F",
+                "criterion_id": "F_DISTINCTION",
+                "critique": "",
+                "issue_code": null,
+                "repair_instruction": null,
+                "status": "pass"
+              }
+            ],
+            "rubric_version": "1.0.0",
+            "theta": "1.000000",
+            "weights": {
+              "B": "0.35",
+              "F": "0.35",
+              "M": "0.30"
+            }
+          },
+          "validation": {
+            "ambiguities": [],
+            "checks": [
+              {
+                "check_id": "source_integrity",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Document identity and citation hashes agree.",
+                "passed": true
+              },
+              {
+                "check_id": "required_fields",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Missing required fields: ",
+                "passed": true
+              },
+              {
+                "check_id": "citations",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Every accepted claim has resolving source citations.",
+                "passed": true
+              },
+              {
+                "check_id": "numeric_fidelity",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Numeric values reconcile exactly with raw strings.",
+                "passed": true
+              },
+              {
+                "check_id": "declared_unit",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "product_variant",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "method_indicator_boundary",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "lifecycle_completeness",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "scenario_selection",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "factor_data_quality",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "hybrid_component_overlap",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "category_policy",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "acquisition_year",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "spend_normalization",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "dimensional_plausibility",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "lineage_resolution",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "table_cell_linkage",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              },
+              {
+                "check_id": "distinction",
+                "evidence_ids": [],
+                "hard_gate": true,
+                "message": "Context validation fact is satisfied.",
+                "passed": true
+              }
+            ]
+          }
+        },
+        "state": "AUTO_PASSED",
+        "theta": "1.000000"
+      },
+      "parent_event_ids": [],
+      "prior_event_id": "smoke-clean-event-2",
+      "prior_state_hash": "5a2ddcd061ca541dd7996b086030b49959c9c544ddfaf80e3954ca04d59a3f3c",
+      "prior_values": {},
+      "project_id": "clean-project",
+      "rationale": "GATES_PASSED",
+      "reason_code": "GATES_PASSED",
+      "timestamp": "2026-11-19T15:47:19.016801Z",
+      "versions": {}
+    },
+    {
+      "actor_id": "scope3-harness",
+      "actor_type": "system",
+      "affected_outputs": [],
+      "case_id": "clean-a1-a3",
+      "event_hash": "16a734fd6a8b8c659838692eff76f8395b51d948594e735fa112b5c1dfdcce0d",
+      "event_id": "smoke-clean-event-4",
+      "event_type": "handover_decision",
+      "evidence_ids": [],
+      "field_paths": [],
+      "new_state_hash": "aa50319fca24aea4bae1c12e3c4d618b40fac7108e80d3a83c37f4416b3ee501",
+      "new_values": {
+        "bridges": [],
+        "ledger_row_id": "fixture-line",
+        "method": "supplier_specific",
+        "reporting_year": 2025,
+        "reviewer_events": [],
+        "scope_category": "scope3_category_1_purchased_goods_services",
+        "selected_metric": {
+          "boundary_canonical": "A1-A3",
+          "boundary_raw": "A1-A3",
+          "canonical_unit": "kg_CO2e/piece",
+          "citation_ids": [
+            "fixture-citation"
+          ],
+          "indicator_canonical": "GWP-total",
+          "indicator_raw": "GWP-total",
+          "product_id": "fixture-product",
+          "product_variant_id": "fixture-variant",
+          "scenario_id": "reported",
+          "selection_event_id": "event-selection",
+          "source_document_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source_unit": "kg CO2e/piece",
+          "source_value": "1.25",
+          "value_id": "fixture-value"
+        }
+      },
+      "parent_event_ids": [],
+      "prior_event_id": "smoke-clean-event-3",
+      "prior_state_hash": "400491ff9c8265bb7a79810b2c53acf45bb0be000f2c1b9b99e81efb789fa482",
+      "prior_values": {},
+      "project_id": "clean-project",
+      "rationale": "synthetic fixture",
+      "reason_code": "VALIDATED_HANDOVER",
+      "timestamp": "2026-11-19T15:47:19.017215Z",
+      "versions": {}
+    },
+    {
+      "actor_id": "scope3-harness",
+      "actor_type": "system",
+      "affected_outputs": [],
+      "case_id": "clean-a1-a3",
+      "event_hash": "c5ce32ff1fdec1e2a390be80b530e6e9604e316344aeae3dc979265fa6c3679a",
+      "event_id": "smoke-clean-event-5",
+      "event_type": "calculation",
+      "evidence_ids": [],
+      "field_paths": [],
+      "new_state_hash": "70f5ca23e901b38c4664bfb52c0d8068fca81f9ddbcfb5237879216dfd04d2de",
+      "new_values": {
+        "result": {
+          "calculator_version": "scope3-calculator-1.0.0",
+          "category_totals_kg_co2e": {
+            "scope3_category_1_purchased_goods_services": "1.25"
+          },
+          "line_results": [
+            {
+              "calculation_method": "supplier_specific",
+              "ledger_row_id": "fixture-line",
+              "reporting_year": 2025,
+              "scope_category": "scope3_category_1_purchased_goods_services",
+              "total_kg_co2e": "1.25",
+              "total_metric_ton_co2e": "0.00125",
+              "trace": {
+                "calculator_version": "scope3-calculator-1.0.0",
+                "formula": "activity_quantity * cradle_to_gate_emission_factor",
+                "inputs": {
+                  "converted_activity": "1",
+                  "converted_activity_unit": "piece",
+                  "decimal_precision": "34",
+                  "factor": "1.25",
+                  "factor_unit": "kg_CO2e/piece",
+                  "factor_unit_mapping_events": "unit-map:kg_CO2e,unit-map:piece,unit-map:kg_CO2e,unit-map:piece",
+                  "factor_unit_raw": "kg CO2e/piece",
+                  "quantity": "1",
+                  "quantity_raw": "1",
+                  "quantity_unit": "piece",
+                  "quantity_unit_mapping_event": "unit-map:piece",
+                  "quantity_unit_raw": "piece",
+                  "registry_version": "scope3-units-1.0.0",
+                  "rounding_policy": "ROUND_HALF_EVEN"
+                },
+                "operations": [
+                  "validate_factor_boundary",
+                  "validate_dimensions",
+                  "multiply_decimal"
+                ],
+                "output_unit": "kg_CO2e",
+                "output_value": "1.25",
+                "source_ids": [
+                  "fixture-line",
+                  "fixture-value",
+                  "fixture-citation",
+                  "event-selection"
+                ],
+                "trace_id": "trace-40c95d27bef2b53902baadd3"
+              }
+            }
+          ],
+          "project_id": "clean-project",
+          "reporting_year": 2025,
+          "total_kg_co2e": "1.25",
+          "total_metric_ton_co2e": "0.00125"
+        }
+      },
+      "parent_event_ids": [],
+      "prior_event_id": "smoke-clean-event-4",
+      "prior_state_hash": "aa50319fca24aea4bae1c12e3c4d618b40fac7108e80d3a83c37f4416b3ee501",
+      "prior_values": {},
+      "project_id": "clean-project",
+      "rationale": "Deterministic calculator completed from validated handover.",
+      "reason_code": "CALCULATION_COMPLETE",
+      "timestamp": "2026-11-19T15:47:19.028115Z",
+      "versions": {}
+    }
+  ],
+  "failures": [],
+  "handover": {
+    "activities": [
+      {
+        "acquisition_date": null,
+        "allocation_event_id": null,
+        "bridge_property_ids": [],
+        "calculation_method": "supplier_specific",
+        "calculation_method_event_id": "event-method",
+        "document_id": null,
+        "factor_assurance_status": "unknown",
+        "factor_assurance_type": null,
+        "factor_boundary_status": "cradle_to_gate",
+        "factor_geography": null,
+        "factor_id": null,
+        "factor_period": null,
+        "factor_source_type": null,
+        "factor_technology": null,
+        "hybrid_components": [],
+        "included_module_ids": [
+          "A1-A3"
+        ],
+        "inclusion_event_ids": [
+          "event-inclusion"
+        ],
+        "ledger_row_id": "fixture-line",
+        "method_assumptions": [],
+        "method_policy_version": "1",
+        "method_rationale": "synthetic fixture",
+        "primary_data_share": null,
+        "product_variant_id": "fixture-variant",
+        "purchase_unit_canonical": "piece",
+        "purchase_unit_raw": "piece",
+        "quantity": "1",
+        "quantity_raw": "1",
+        "reporting_year": 2025,
+        "reviewer_decision_event_ids": [],
+        "scope_category": "scope3_category_1_purchased_goods_services",
+        "scope_category_event_id": "event-category",
+        "secondary_data_share": null,
+        "selected_metric": {
+          "boundary_canonical": "A1-A3",
+          "boundary_raw": "A1-A3",
+          "canonical_unit": "kg_CO2e/piece",
+          "citation_ids": [
+            "fixture-citation"
+          ],
+          "indicator_canonical": "GWP-total",
+          "indicator_raw": "GWP-total",
+          "product_id": "fixture-product",
+          "product_variant_id": "fixture-variant",
+          "scenario_id": "reported",
+          "selection_event_id": "event-selection",
+          "source_document_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source_unit": "kg CO2e/piece",
+          "source_value": "1.25",
+          "value_id": "fixture-value"
+        },
+        "spend_based_input": null
+      }
+    ],
+    "aggregation_decision_event_id": "event-aggregate",
+    "created_at": "2026-01-01T00:00:00Z",
+    "handover_id": "handover-smoke-clean",
+    "project_id": "clean-project",
+    "requested_aggregation_id": "aggregate-clean",
+    "schema_version": "1.1.0",
+    "skill_versions": [
+      "construction_epd@1.0.0"
+    ],
+    "validator_version": "1.0.0"
+  },
+  "handoverHash": "4e81aea754f588d375e870936cf0de8752ee32a2f3c35deb9e1bef34b898b608",
+  "manifestSha256": "7cc8130bde1a6cb44309c27470398395a23523f85e6d4c85d8f84766906ff77f",
+  "manifestVersion": "1.0.0",
+  "projectId": "clean-project",
+  "result": {
+    "calculator_version": "scope3-calculator-1.0.0",
+    "category_totals_kg_co2e": {
+      "scope3_category_1_purchased_goods_services": "1.25"
+    },
+    "line_results": [
+      {
+        "calculation_method": "supplier_specific",
+        "ledger_row_id": "fixture-line",
+        "reporting_year": 2025,
+        "scope_category": "scope3_category_1_purchased_goods_services",
+        "total_kg_co2e": "1.25",
+        "total_metric_ton_co2e": "0.00125",
+        "trace": {
+          "calculator_version": "scope3-calculator-1.0.0",
+          "formula": "activity_quantity * cradle_to_gate_emission_factor",
+          "inputs": {
+            "converted_activity": "1",
+            "converted_activity_unit": "piece",
+            "decimal_precision": "34",
+            "factor": "1.25",
+            "factor_unit": "kg_CO2e/piece",
+            "factor_unit_mapping_events": "unit-map:kg_CO2e,unit-map:piece,unit-map:kg_CO2e,unit-map:piece",
+            "factor_unit_raw": "kg CO2e/piece",
+            "quantity": "1",
+            "quantity_raw": "1",
+            "quantity_unit": "piece",
+            "quantity_unit_mapping_event": "unit-map:piece",
+            "quantity_unit_raw": "piece",
+            "registry_version": "scope3-units-1.0.0",
+            "rounding_policy": "ROUND_HALF_EVEN"
+          },
+          "operations": [
+            "validate_factor_boundary",
+            "validate_dimensions",
+            "multiply_decimal"
+          ],
+          "output_unit": "kg_CO2e",
+          "output_value": "1.25",
+          "source_ids": [
+            "fixture-line",
+            "fixture-value",
+            "fixture-citation",
+            "event-selection"
+          ],
+          "trace_id": "trace-40c95d27bef2b53902baadd3"
+        }
+      }
+    ],
+    "project_id": "clean-project",
+    "reporting_year": 2025,
+    "total_kg_co2e": "1.25",
+    "total_metric_ton_co2e": "0.00125"
+  },
+  "runId": "smoke-clean",
+  "sourceHashes": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "state": "CALCULATED"
+}
