@@ -6,6 +6,9 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .extraction.parsers import ExtractionPayload
+from .extraction.profiles import ExtractionProfile
+from .extraction.skills import ClimateSkill
 from .models.calculation import (
     ActivityInput,
     CalculationResult,
@@ -16,12 +19,28 @@ from .models.calculation import (
     SpendBasedInput,
     ValidatedCalculationInput,
 )
-from .models.extraction import ConversionProperty, LifecycleValue
+from .models.extraction import (
+    ConversionProperty,
+    EPDExtractionResult,
+    ExtractionUncertainty,
+    LifecycleClaim,
+    LifecycleValue,
+    ProductVariantClaim,
+    SourceCitation,
+)
 
 SCHEMA_VERSION = "1.1.0"
 MODELS: tuple[type[BaseModel], ...] = (
     ConversionProperty,
     LifecycleValue,
+    SourceCitation,
+    LifecycleClaim,
+    ProductVariantClaim,
+    ExtractionUncertainty,
+    EPDExtractionResult,
+    ExtractionProfile,
+    ClimateSkill,
+    ExtractionPayload,
     SelectedMetric,
     HybridComponentInput,
     SpendBasedInput,
