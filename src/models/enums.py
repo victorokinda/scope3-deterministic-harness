@@ -70,7 +70,8 @@ class ScopeCategory(StrEnum):
 
 class TriageState(StrEnum):
     NEW = "NEW"
-    AUTO_ACCEPTED = "AUTO_ACCEPTED"
+    AUTO_PASSED = "AUTO_PASSED"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
     BLOCKED = "BLOCKED"
     IN_REVIEW = "IN_REVIEW"
     REVIEWED_APPROVED = "REVIEWED_APPROVED"

@@ -21,7 +21,7 @@ Provide a Streamlit auditor/reviewer workspace for source inspection, extraction
 - `REVIEWED_ABSTAINED`: reviewer confirms insufficient evidence; case remains excluded from calculation.
 - `CALCULATED`: a calculation version has completed from an approved handover.
 
-Transitions are explicit and evented. `BLOCKED` cannot transition directly to `CALCULATED`. A review action creates new state/version; the AI extraction is immutable. Human override requires authenticated actor, reason enum, free-text rationale, evidence citation (or explicit `no_additional_evidence` rationale), timestamp, and changed field path. Review reason examples: `SOURCE_CORRECTION`, `VARIANT_SELECTION`, `SCENARIO_SELECTION`, `UNIT_MAPPING`, `BOUNDARY_MAPPING`, `INDICATOR_MAPPING`, `BRIDGE_PROPERTY`, `CATEGORY_CLASSIFICATION`, `METHOD_SELECTION`, `ALLOCATION_BASIS`, `INCLUSION_EXCLUSION`, `OTHER`.
+Transitions are explicit and evented. New cases may enter `AUTO_PASSED`, `NEEDS_REVIEW`, `BLOCKED`, or `IN_REVIEW` according to the validation and review gates. `AUTO_PASSED` may proceed to calculation; `NEEDS_REVIEW` enters reviewer handling before approval; `BLOCKED` cannot transition directly to `CALCULATED`. A review action creates new state/version; the AI extraction is immutable. Human override requires authenticated actor, reason enum, free-text rationale, evidence citation (or explicit `no_additional_evidence` rationale), timestamp, and changed field path. Review reason examples: `SOURCE_CORRECTION`, `VARIANT_SELECTION`, `SCENARIO_SELECTION`, `UNIT_MAPPING`, `BOUNDARY_MAPPING`, `INDICATOR_MAPPING`, `BRIDGE_PROPERTY`, `CATEGORY_CLASSIFICATION`, `METHOD_SELECTION`, `ALLOCATION_BASIS`, `INCLUSION_EXCLUSION`, `OTHER`.
 
 ## 3. Wireframe and component contract
 

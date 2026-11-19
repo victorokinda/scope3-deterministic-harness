@@ -1,0 +1,41 @@
+{
+  "case_id": "synthetic-ambiguous-epd",
+  "required_fields": ["lifecycle_values"],
+  "validation_facts": {
+    "declared_unit": true,
+    "product_variant": true,
+    "numeric_fidelity": true,
+    "method_indicator_boundary": true,
+    "lifecycle_completeness": true,
+    "scenario_selection": true,
+    "factor_data_quality": true,
+    "hybrid_component_overlap": true,
+    "category_policy": true,
+    "acquisition_year": true,
+    "spend_normalization": true,
+    "dimensional_plausibility": true,
+    "lineage_resolution": true,
+    "table_cell_linkage": true,
+    "distinction": true
+  },
+  "extraction": {
+    "document_id": "synthetic-epd-001",
+    "document_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "required_fields": ["lifecycle_values"],
+    "lifecycle_values": [
+      {
+        "value_raw": "1.25",
+        "value": "1.25",
+        "citation_ids": ["citation-001"]
+      }
+    ],
+    "citations": [
+      {
+        "citation_id": "citation-001",
+        "document_id": "synthetic-epd-001",
+        "document_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "ambiguities": ["AMBIGUOUS_SCENARIO"]
+  }
+}
