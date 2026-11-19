@@ -10,6 +10,16 @@ This directory contains the selected build methodology, six normative contracts,
 6. [SPEC_04 — HITL interface and audit lineage](SPEC_04_HITL_User_Interface_and_Audit_Lineage.md)
 7. [SPEC_05 — Evaluation, ablation, and testing](SPEC_05_Evaluation_Ablation_and_Testing.md)
 8. [Research requirement traceability](RESEARCH_REQUIREMENTS_TRACEABILITY.md)
+9. [Phase 7 evaluation decisions](PHASE_7_EVALUATION_DECISIONS.md)
+
+The ordered implementation build is Phases 0–6. After those phases, use the
+[Phase 7 evaluation readiness and execution prompt](prompts/phase_7_evaluation_readiness_and_execution.md)
+to reconcile as-built documentation, satisfy the playbook's pre-evaluation gates,
+and prepare the [Task 7 evaluation playbook](../docs/07_Evaluation_and_Ablation_Playbook.md).
+The separate [corpus acquisition agent instructions](../docs/prompts/agent_corpus_acquisition.md)
+describe candidate sourcing, rights review, downloads, and provenance capture.
+Phase 7 does not waive any SPEC_05
+entry criteria or imply that a real-corpus evaluation has been completed.
 
 Performance thresholds are study targets, not demonstrated results. Refer to SPEC_00 and SPEC_05 for the research dossier's limits and required evaluation evidence.
 

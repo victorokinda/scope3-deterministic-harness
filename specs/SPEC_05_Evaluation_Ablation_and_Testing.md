@@ -1,7 +1,9 @@
 # SPEC_05 — Evaluation, Ablation, and Testing
 
-**Version:** 1.2
+**Version:** 1.3
 **Status:** Contract baseline
+
+**Version 1.3 amendment (2026-11-19):** Adds the project-approved last-resort public-source pathway when the target 40-document study would otherwise fall short, and permits a synthetic representative ledger for the primary KIE study when authorized real ledger rows are unavailable. These are study-specific exceptions; neither establishes document reuse rights nor supports ledger-workflow claims from synthetic rows. See [`PHASE_7_EVALUATION_DECISIONS.md`](PHASE_7_EVALUATION_DECISIONS.md).
 
 **Tier 3B master mapping:** Cross-Cutting evaluation module; T3B-07 master specification; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
 
@@ -15,17 +17,25 @@ The evaluation harness is the dossier's cross-cutting seventh module, not a runt
 
 ## 2. Ground-truth dataset
 
-Target 30–50 verified industrial/construction EPDs and IT equipment PCFs/PERs with paired ledger rows. Report actual counts by category, format, language, standard/method, scanned/native, complexity, and split; do not claim representativeness from this purposive sample. Each case contains:
+Target 30–50 verified industrial/construction EPDs and IT equipment PCFs/PERs; the Phase 7 study target is 40. Seek both construction EPDs and IT equipment PCFs/PERs, including both PCFs and PERs when suitable sources are available. The class/subtype and complexity allocation is approved after candidate discovery and frozen before final sample selection. Report actual counts by category, format, language, standard/method, scanned/native, complexity, and split; do not claim representativeness from this purposive sample.
+
+Prioritize documents with clear open-use terms. If the eligible open-rights candidate pool is insufficient to reach the approved target of 40, the project authorizes a last-resort study exception for genuine documents that are publicly accessible but whose reuse or retention terms remain unresolved. Do not bypass authentication, paywalls, access controls, or technical restrictions; exclude sources with known explicit prohibitions. Preserve the status `rights_unresolved_public_fallback`, source/terms URLs, access date, artifact hash, selection rationale, storage restrictions, and the fact that terms remain unresolved. This project decision is not a legal conclusion, does not convert public access into a license, and does not authorize redistribution. Report open-rights and unresolved-fallback cases separately. The readiness gate requires documented provenance and the approved fallback process; it must never relabel unresolved terms as rights-cleared.
+
+Pair each document with an authorized real ledger row when available. If no authorized real row is available, a representative synthetic ledger row may be paired for the primary KIE evaluation. Mark the row and case `synthetic_ledger`; do not use those cases to claim procurement matching, ledger quality, or observed end-to-end workflow performance. Keep real-ledger and synthetic-ledger results separately identifiable.
+
+Each case contains:
 
 - stable case/document/ledger IDs, raw hashes, source artifact and capture metadata;
 - product/manufacturer/site/variant and matching ground truth;
 - declared/functional unit, conversion properties, reported indicator, value, unit, boundary/modules, scenario, geography, dates, and citations;
 - expected canonical mapping where supported, `unmapped`/abstention labels where unsupported, uncertainty reason and severity;
 - expected calculator handover, exact Decimal result or typed exception, rounding expectations, and event/lineage requirements;
-- two independent annotators for critical fields where feasible, adjudicator and resolution record; annotation guidelines and version;
+- two independent annotators for critical fields where feasible, adjudicator and resolution record; annotation guidelines and version. For the Phase 7 study, a single project-owner annotator will label all cases and complete a delayed second pass without access to model predictions. Record this single-annotator deviation; it is not independent annotation or adjudication;
 - corpus split (`development`, `validation`, `held_out_test`) assigned by document/product family to prevent leakage.
 
 No held-out test examples, error rationales, or labels may be used to tune skills, prompts, thresholds, or model choice.
+
+For this study, field-level KIE quality is the primary outcome. Routing, calculation/replay, lineage, and timed manual document-interpretation effort are supporting outcomes and safety checks. The manual baseline covers product/variant identification, field extraction/classification, unit/boundary/citation decisions, and abstention; it excludes ledger matching and downstream workflow time.
 
 ## 3. Ablation configurations
 

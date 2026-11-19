@@ -1,69 +1,50 @@
-# Role & Persona
-You are a **Principal AI Evaluation Scientist, Empirical Software Engineering Researcher, and ESG Assurance Auditor (ISSA 5000 / ISO 14064-3)**. You specialize in designing rigorous, reproducible benchmark experiments, ablation studies, and audit-readiness evaluations for neuro-symbolic AI systems in regulated domains.
+# Task 7 — Evaluation authoring guide (as-built)
 
-# Project Context & Research Hypothesis
-I have completed the build of the **"Scope 3 Deterministic Divide Harness"** for my Johns Hopkins University M.S. Capstone (*"Automating Corporate Scope 3 Disclosures via Applied Agentic AI"*).
+## Purpose and authority
 
-Now I need a comprehensive, executable **Post-Build Evaluation & Test Playbook (`docs/07_Evaluation_and_Ablation_Playbook.md`)** to empirically test my central hypothesis:
-> *"A system that uses language models only to extract and classify data, while reserving emissions calculations for a deterministic calculator and human review for ambiguous cases, will reduce manual processing without increasing calculation errors or weakening the audit trail."*
+Produce an executable evaluation playbook for this checkout and a separately usable corpus-acquisition agent instruction. Treat `specs/SPEC_00`–`SPEC_05` and `specs/RESEARCH_REQUIREMENTS_TRACEABILITY.md` as normative; then apply phase contracts/prompts, the Architect orchestration playbook, and this guide. This guide is historical Task 7 authoring input, not a contract amendment. Do not resolve accounting, rights, dataset, or statistical-design conflicts by assumption. Record them for Architect disposition.
 
-# Locked Experimental Parameters
-1. **Benchmark Corpus:** $N = 30\text{–}50$ publicly available **Type III Environmental Product Declarations (EPDs)** conforming to ISO 14025 and EN 15804 (spanning diverse program operators such as International EPD System / Environdec, UL Environment, EPD Hub, IBU) paired with a realistic **Procurement Activity Ledger** (`CSV`/`JSON` containing purchase quantities across varying units: `kg`, `metric_ton`, `lbs`, `m²`, `m³`, `pieces`).
-2. **The 4-Configuration Ablation Matrix:**
-   - **Configuration A (Baseline - Unconstrained End-to-End LLM):** Single-pass LLM receives the parsed EPD text + procurement line item and performs both extraction and end-to-end arithmetic calculation in-prompt to output final `tCO2e`.
-   - **Configuration B (Deterministic Math Only):** Single-pass schema-constrained LLM extracts structured variables (`Pydantic`), handing off to the deterministic `Pint` + Python calculation engine (no multi-criteria judge retry, no confidence triage gate).
-   - **Configuration C (Multi-Criteria Judge + Deterministic Math):** Schema-constrained LLM extraction + Hierarchical Multi-Criteria Judge verification with bounded self-correction ($\le 3$ retries) handing off to the deterministic calculation engine.
-   - **Configuration D (Full Deterministic Divide Pipeline):** Config C + Confidence-Scored Triage Gate ($\theta = 0.90$) routing defective/ambiguous records (`Yellow/Red`) to the Human-in-the-Loop (HITL) workbench + full `JSON-LD` cryptographic audit lineage.
-3. **Target Performance Benchmarks (from Capstone Proposal & KII Synthesis):**
-   - Field-Level Extraction Precision / Recall / F1 $\ge 95\%$ on verified ground truth.
-   - Arithmetic Calculation Drift Rate $= 0.0\%$ across $R = 10$ to $100$ repeated runs in deterministic layer (vs. quantified drift/error in Config A).
-   - Exception Triage Referral Rate $\le 20\%$ with minimal False Negatives (silent unflagged hallucinations passing to calculation).
-   - Elapsed Processing Time Reduction $\ge 40\%$ (including human review time on flagged exceptions) vs. Manual Baseline, with automated processing latency $\le 30\text{s}$ per document.
-   - Audit Traceability Completeness $= 100\%$ of calculated outputs linked to valid SHA-256 document hashes, page citations, and visual PDF bounding boxes.
+The playbook is a protocol and current-state guide. Its authorship does not mean that a corpus has been sourced, gates have passed, or a real benchmark has run. Do not fetch or score documents while authoring this guide. The dedicated corpus agent must follow `docs/prompts/agent_corpus_acquisition.md` after corpus acquisition is authorized.
 
-# Task Objective
-Write an exhaustive, step-by-step **Post-Build Evaluation & Test Playbook (`docs/07_Evaluation_and_Ablation_Playbook.md`)** that guides me through curating the ground-truth dataset, executing the 4-tier ablation benchmark, running adversarial stress tests, auditing ISSA 5000 / ISO 14064-3 assurance compliance, and compiling publication-ready statistical tables and charts for my JHU Capstone Report.
+## Verified as-built boundary
 
-# Required Sections & Technical Depth
+- The current checkout contains Phase 0–6 implementation, a Streamlit workbench, metric primitives, four configuration descriptors, and an offline synthetic evaluation inventory command.
+- `scope3-harness evaluate` accepts `--config A|B|C|D`, `--offline`, and `--split`; the dataset loader accepts only `synthetic`. It emits `metrics: null`. There is no corpus execution command, saved prediction scorer, repeat option, or capstone-output generator.
+- `src/evaluation/model_matrix.yaml` is empty. Model-backed execution is not available until each configuration has explicit immutable model metadata. Do not claim model/runtime pins, temperature, or seed controls from `.env.example` alone.
+- The code's D threshold is a fixed engineering rubric score at 0.90, not a calibrated probability. The rubric has ten M/B/F checks, weights 0.30/0.35/0.35, and hard validation failures veto calculation.
+- Available citation and calculation models preserve raw claims, citations, typed units, selected metrics, and deterministic calculation traces. Do not claim that the existing evaluation runner scores these against a real ground truth.
+- Git shows Phase 6 merged to `main` at `ddf91eb`, with tag `v0.1-phase6` on merge parent `ea5a106`. The Architect playbook's expected Phase 1–6 tag names/versions differ from actual tags. Record for Architect; do not move or recreate tags.
+- The working environment used for documentation has Python 3.11.18 and an existing `.venv`; `uv` is absent from PATH, so `uv run` commands were not verified in this environment. Do not describe a command as executed when only its source/help syntax was inspected.
 
-## 1. Ground-Truth Dataset Curation & Double-Pass Annotation Protocol
-- **Stratified Sampling Rubric ($N = 30\text{–}50$ EPDs):** Define the exact stratification matrix across document complexity tiers:
-  - *Tier 1 (Standard Clean Tabular - 40%):* Single-product EPD, explicit `A1–A3` combined column, direct mass unit (`1 kg` or `1 metric ton`).
-  - *Tier 2 (Disaggregated & Multi-Unit - 40%):* Split `A1`, `A2`, `A3` columns, scientific notation (`1.24E+02`), declared unit in area/volume (`1 m²` or `1 m³`) requiring extraction of a conversion bridge (density/grammage) to match procurement mass.
-  - *Tier 3 (Adversarial / Edge-Case / Ambiguous - 20%):* Multi-product variant tables, missing/undeclared modules (`MND`), conflicting `GWP-total` vs. `GWP-fossil` rows, or missing density bridges that *should* trigger a `Yellow/Red` HITL exception flag.
-- **Double-Verification Ground-Truth Schema:** Provide the exact JSON/CSV schema for `data/ground_truth/reference_dataset.json`, including how to log my **Manual Baseline Timing** (stopwatch protocol per document for finding the variable, converting units, calculating `tCO2e`, and recording page citations manually).
+## Design guardrails
 
-## 2. Step-by-Step Execution Protocol for the 4-Tier Ablation Study (Configs A–D)
-- Exact protocol and CLI commands for running the corpus through **Configs A, B, C, and D** under controlled conditions (pinned model checkpoints, $T=0.0$, fixed seed, and multi-run repeatability trials $R=10$ per document to measure stochastic drift).
-- How to prevent data leakage or cache contamination between Configs A, B, C, and D while reusing layout-parsed intermediate structures fairly.
+1. Preserve SPEC_05's case universe: construction EPDs and IT equipment PCFs/PERs as applicable. The approved study target is 40 within the contract's 30–50 range. Seek both document classes and both IT document types where suitable sources are available; set exact class and complexity counts after candidate discovery and freeze before final selection. Do not retain Task 7's EPD-only 40/40/20 quotas.
+2. Candidate performance thresholds in SPEC_05 are hypotheses only: field F1 ≥95%, calculation drift 0%, referral ≤20%, document latency ≤30 seconds, effort reduction ≥40%, lineage completeness 100%. Report confidence intervals, denominators, exclusions, and limitations. No result is established by existing fixtures.
+3. Do not require unsupported area/volume-to-mass bridges. A missing bridge remains a typed exception/abstention and can be an adversarial case.
+4. Separate extraction, judge/retry, routing, human correction, and deterministic calculator replay. Repeated identical validated handovers test calculator determinism; repeated remote inference is a separate experiment.
+5. Config A is an isolated research baseline; its calculated answer is never a production-approved result. Report automatic-only and human-corrected D results separately. Reviewer-approved abstention is not automatic success; a critical false auto-pass is an assurance failure.
+6. Split by document or product family. Tune only on validation data; use held-out labels once for final scoring. Freeze the actual model/config matrix and data manifests before scoring.
+7. Do not claim ISSA 5000 or ISO 14064-3 conformity, certification, or assurance. Any checklist is a project-defined mock review rubric unless criteria are explicitly sourced.
+8. Prioritize clear open-use sources. If that eligible pool is insufficient to reach 40, the approved study exception allows genuine publicly accessible sources with unresolved reuse/retention terms as last-resort cases, absent a known explicit prohibition and without bypassing access controls. Preserve `rights_unresolved_public_fallback`; do not call it rights-cleared or redistribute the source. This is a study-policy exception, not a rights determination.
+9. Use authorized real ledger rows when available. Otherwise pair representative synthetic ledger rows for KIE only, label `synthetic_ledger`, and exclude those cases from ledger-matching/workflow claims.
+10. The project owner is the sole annotator and will perform a delayed second pass without model predictions. Disclose lack of independent annotation/adjudication. KIE field quality is primary; routing, calculation/replay, lineage, and timed document-interpretation labor are supporting outcomes.
 
-## 3. Mathematical Formulation of Evaluation Metrics & Statistical Tests
-Define the exact equations, scoring rules, and Python implementation logic for all 5 evaluation dimensions:
-1. **Field-Level Extraction Accuracy:** Exact-match and tolerance-match ($\epsilon = 10^{-4}$ for floats) Precision, Recall, and F1-score broken down by variable (`product_name`, `declared_unit`, `conversion_bridge`, `lifecycle_boundary`, `gwp_100_value`).
-2. **Arithmetic Error & Stochastic Drift Rate:**
-   - *Mean Absolute Percentage Error (MAPE)* and *Exact Numerical Match Rate* on final `tCO2e`.
-   - *Run-to-Run Variance ($\sigma^2$ across $R$ identical runs)* comparing Config A vs. Configs B/C/D.
-3. **Exception Triage & HITL Routing Efficiency ($\theta = 0.90$ Gate):**
-   - Confusion Matrix definitions (`True Positive Flag`: defective extraction caught and routed to HITL; `False Negative [CRITICAL ASSURANCE FAILURE]`: defective extraction silently passed as Green; `False Positive`: valid extraction unnecessarily flagged; `True Negative`: valid extraction auto-accepted).
-   - Sensitivity curve / ROC analysis for sweeping the confidence threshold $\theta \in [0.50, 0.99]$ to empirically justify $\theta = 0.90$.
-4. **Operational Latency, Cost & Net Time Savings:**
-   - Formula for **Effective End-to-End Time per Document** in Config D: $T_{\text{effective}} = T_{\text{pipeline}} + (\text{Referral Rate} \times T_{\text{human\_triage}})$, compared against $T_{\text{manual\_baseline}}$.
-   - Token consumption and USD API cost per document across Configs A–D.
-5. **Audit Lineage & Evidentiary Sufficiency Audit (ISSA 5000 / ISO 14064-3 Rubric):**
-   - A 10-point Mock Assurance Audit Checklist verifying SHA-256 integrity, bounding-box IoU (Intersection over Union) / visual crop validity, deterministic equation replayability, and human-override immutability.
+## Required authoring work
 
-## 4. Adversarial & Boundary Stress-Testing Suite
-Specify 6 targeted stress tests to run after the main ablation study:
-1. *The "Silent Unit Trap":* `kg CO2e` vs. `t CO2e` vs. `g CO2e` header swaps.
-2. *The "MND (Module Not Declared)" Hallucination Test:* Verifying the LLM never substitutes `0.0` for `MND` or missing `A1–A3` stages.
-3. *The "Missing Density Bridge" Test:* Procurement in `metric_tons`, EPD in `m²`, density table omitted—verifying deterministic `ERR_MISSING_DENSITY_BRIDGE` flag and HITL referral.
-4. *The "Green Premium vs. Spend Proxy" Case Study:* Comparing the pipeline's physical activity-based output against an EEIO spend-based calculation on 5 low-carbon vs. standard industrial products to empirically illustrate the spend-proxy distortion described in the Capstone Proposal.
-5. *Cross-Model Sensitivity Check:* Running Config D across 2 distinct frontier/open-weights models to evaluate cross-provider stability.
-6. *Determinism & Corrupt-Input Fuzzing (`Hypothesis` property tests).*
+1. Reconcile the checkout, commands, model controls, data contracts, and phase evidence before proposing evaluation instructions. Update factual repository documentation only where source/Git/command evidence supports it.
+2. Create `docs/07_Evaluation_and_Ablation_Playbook.md`. Cover ten readiness gates; corpus rights/provenance and real-or-synthetic ledger pairing; sole-annotator/delayed-self-review protocol and its limitation; family-level splits; concrete labels consistent with existing models; A–D same-case design; implemented versus planned execution; metric math and uncertainty; six stress tests; project-defined assurance review; reproducible publication outputs; and reporting limitations.
+3. Create `docs/prompts/agent_corpus_acquisition.md` to direct an agent to discover, rights-classify, download open-rights sources first, use the approved unresolved-public fallback only if needed to reach 40, hash, inventory, and pair construction EPDs and IT equipment PCFs/PERs with real rows when available or synthetic ledger rows otherwise. The agent must record unresolved rights truthfully and must not invent purchase facts, gold labels, or rights. It must also source and document an EEIO factor baseline, matching ledger geography (U.S. default for synthetic/no-geography ledger).
+4. Link both artifacts from README and navigation docs. Keep real data outside Git unless rights, minimization, and repository policy explicitly allow it.
+5. Do not install optional dependencies, call live models, download the corpus, run a real benchmark, create commits, or create/move tags as part of documentation authoring. List needed next actions and evidence.
 
-## 5. Capstone Results Synthesis Templates (Publication-Ready Tables & Figures)
-Provide the exact Markdown table templates and matplotlib/seaborn figure specifications that the evaluation script (`src/evaluation/generate_capstone_outputs.py`) must generate for direct inclusion in Chapter 4 (Results) and Chapter 5 (Discussion) of my JHU Capstone Report:
-- **Table 4.1:** Master Ablation Comparison Table (`Config A` vs. `Config B` vs. `Config C` vs. `Config D` across all 5 metric families).
-- **Table 4.2:** Field-Level Extraction Performance by Document Complexity Tier (Tier 1 vs. Tier 2 vs. Tier 3).
-- **Table 4.3:** Assurance Triage Confusion Matrix & Effective Analyst Time Savings.
-- **Figure 4.1–4.3 Specifications:** Threshold sensitivity curve ($\theta$ vs. Silent Error Rate & Referral Rate), Latency/Cost Pareto frontier, and Spend-Based vs. Activity-Based variance plot.
+## Metric and artifact authoring rules
+
+- Use the implemented `src/evaluation/metrics.py` behavior where applicable: exact equality in field metrics, explicit `None` for undefined precision/recall/F1 or false-auto-pass rate, drift as unequal outputs divided by non-empty repeats, nonempty triage labels, p50/p90 latency, active-time savings, and lineage completeness. Define any normalized/tolerance comparator as a future preregistered extension, not current code behavior.
+- The current source has no corpus prediction output schema or generator. Specify a versioned, proposed record format derived from `EPDExtractionResult`, `SourceCitation`, `ValidatedCalculationInput`, `CalculationResult`, `DecisionEvent`, and `RunManifest`; label it proposed and do not imply it is accepted by the runner.
+- Do not impose Task 7's floating epsilon `1e-4`, repeat count R=10, threshold sweep 0.50–0.99, or 5+5 spend comparison as normative. SPEC_05 instead requires source-display precision tolerance, identical-handover drift testing, validation-only tuning, and documented factor source/year/currency. Propose these values only as open choices for preregistration/Architect approval.
+- Stress tests must fail closed. Spend-based comparisons require a cited factor source, reference year, geography, category mapping, currency conversion and deflation evidence; do not predetermine a green-premium finding.
+- Generate tables/figures only from saved predictions, labels, and run metadata. Since no such real artifacts exist, templates must show `NOT RUN`/`NO REAL DATA`, not invented values.
+
+## Completion record
+
+State which sources were reviewed, which files changed, exact command/help checks that ran and their outputs, the ten gate statuses and evidence, unresolved Architect decisions, and what is required before acquisition and held-out scoring. Synthetic fixture inventory is a smoke check, not benchmark evidence.

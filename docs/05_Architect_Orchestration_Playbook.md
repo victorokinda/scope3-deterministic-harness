@@ -5,7 +5,7 @@
 **Use:** Desk manual for Phases 0–6 in [the phased build roadmap](03_Phased_Build_Roadmap.md)
 **Authority order:** SPEC_00–SPEC_05 and the traceability map → phase prompt in specs/prompts/ → this playbook. If this playbook conflicts with a contract or phase prompt, stop and resolve the discrepancy before coding.
 
-This repository is a pre-build scaffold. At the time this playbook was written, runtime modules are mostly package placeholders and there is no BUILD_PROGRESS.md. Do not treat command examples or future phase artifacts as proof that implementation exists. The phases are numbered **0 through 6**; Phase 0 is the foundation phase and Phase 6 is the HITL workbench/evaluation phase.
+This playbook was authored before implementation and contains historical phase examples. The current repository has a `BUILD_PROGRESS.md`; verify its entries against Git and the working tree before relying on them. Phases **0 through 6** are the implementation build. Phase 7 is the follow-on evaluation readiness and Task 7 work described in `specs/prompts/phase_7_evaluation_readiness_and_execution.md`. Do not treat a prompt or historical command example as evidence that a gate passed.
 
 ## 1. The Architect’s mental model
 
@@ -151,9 +151,9 @@ git tag -a v0.1-phase0 -m "Phase 0: foundation and contracts"
 git status --short --branch
 ~~~
 
-The commands above show the Phase 0 example; replace the message and tag with the matching phase below. Tag mapping: Phase 0 → v0.1-phase0; Phase 1 → v0.2-phase1; Phase 2 → v0.3-phase2; Phase 3 → v0.4-phase3; Phase 4 → v0.5-phase4; Phase 5 → v0.6-phase5; Phase 6 → v0.7-phase6. Never create the example Phase 0 tag for another phase. Push branches/tags only under the repository’s agreed release workflow; do not push an unreviewed or failing build.
+The commands above show the Phase 0 example; replace the message and tag with the matching phase below. Current historical tag mapping (verified from Git on 2026-11-19): Phase 0 → `v0.1-phase0`; Phase 1 → `v0.1-phase1`; Phase 2 → `v0.1-phase2e`; Phase 3 → `v0.1-phase3a`; Phase 4 → `v0.1-phase4`; Phase 5 → `v0.1-phase5`; Phase 6 → `v0.1-phase6`. Earlier lettered tags are earlier tagging attempts; the highest suffix is the most current (for example, Phase 2's `v0.1-phase2e` follows `phase2a`–`phase2d`, and Phase 3's `phase3a` follows `phase3`). Phases without a suffix have one tag. This mapping documents existing history; do not move or recreate tags during evaluation preparation. Push branches/tags only under the repository’s agreed release workflow; do not push an unreviewed or failing build.
 
-Create BUILD_PROGRESS.md at the repository root at the beginning of Phase 0. Starter format:
+For historical Phase 0 instructions, the progress file was to be created at the repository root. It now exists; update its evidence record for each phase and reconcile historical entries against the merged Git history before Phase 7. Starter format:
 
 ~~~markdown
 # Build Progress
@@ -327,12 +327,12 @@ Do not begin a real-corpus evaluation because the pipeline merely runs. Complete
 - [ ] **Deterministic divide holds:** AST architecture gate passes; calculator imports no LLM/network path; Decimal context, registry version, input handover digest, and formula traces are recorded.
 - [ ] **Repeat/replay evidence exists:** repeated calculation of identical validated handover yields identical canonical output/hash; manifest verification and replay succeed; tamper and blocked-state cases fail closed.
 - [ ] **JSON-LD lineage is verifiable:** bundled context and canonicalization versions are pinned; source hashes, citations, actual inference controls, method/selection/override events, handover digest, calculation trace, and output hash verify end-to-end.
-- [ ] **Ground-truth corpus is ready:** each real source is rights-cleared, hashed, minimized, mapped to the purchased product/variant, and independently adjudicated at field level with citations and expected abstentions. Synthetic fixtures remain separately labeled.
+- [ ] **Ground-truth corpus is ready:** each source has a recorded provenance/rights status, hash, minimization decision, product/variant match, field labels, citations, and expected abstentions. Prioritize clear open-use sources; only if the open-rights pool is insufficient for the approved target of 40 may the documented Phase 7 fallback use publicly accessible sources with unresolved terms. Keep those cases visibly marked `rights_unresolved_public_fallback`; do not imply rights clearance or redistribute them. Use authorized real ledger rows when available; otherwise clearly mark representative synthetic ledger rows and exclude them from ledger/workflow claims. The Phase 7 single-annotator delayed second pass is disclosed as a deviation from independent annotation/adjudication. Synthetic fixtures remain separately labeled.
 - [ ] **Evaluation design is preregistered:** case IDs, held-out split, inclusion/exclusion policy, task-specific labels, metrics, manual baseline protocol, Config A–D model/runtime matrix, and analysis plan are frozen before scoring.
 - [ ] **Coverage and limitations are disclosed:** construction and IT equipment, category, document format, standard/method, and field coverage are reported; corpus gaps and unsupported sectors/formats are explicit. Do not claim representativeness from a purposive 30–50 item sample.
 - [ ] **Operational review workflow is safe:** UI authorization, mandatory override reason/rationale/evidence, immutable history, export minimization, no credentials in logs/manifests, and incident/rollback ownership are reviewed before real documents are loaded.
 
-**Release evidence to attach to the Task 7 evaluation record:** signed BUILD_PROGRESS.md, commit and tag, lockfile hash, schema/skill/rubric/model matrix hashes, gate outputs, manifest verifier/replay evidence, corpus provenance/adjudication register, frozen split assignment, and limitations statement. The dossier does not supply a reviewed EPD/PCF gold corpus; readiness requires that corpus to be assembled and approved separately.
+**Release evidence to attach to the Task 7 evaluation record:** signed BUILD_PROGRESS.md, commit and tag, lockfile hash, schema/skill/rubric/model matrix hashes, gate outputs, manifest verifier/replay evidence, corpus provenance/rights register, frozen labels with sole-annotator delayed-second-pass record, frozen split assignment, and limitations statement. The dossier does not supply a reviewed EPD/PCF gold corpus; readiness requires the study corpus and label set to be assembled and approved separately.
 
 ## 5. Phase sign-off record
 
