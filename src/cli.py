@@ -1,5 +1,6 @@
 """Command line entry point for version and contract checks."""
 
+import importlib
 import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -38,12 +39,61 @@ contracts_app = typer.Typer(no_args_is_help=True, invoke_without_command=True)
 calc_app = typer.Typer(no_args_is_help=True)
 ingest_app = typer.Typer(no_args_is_help=True)
 extract_app = typer.Typer(no_args_is_help=True)
+evaluation_app = typer.Typer(no_args_is_help=True)
 app.add_typer(contracts_app, name="contracts")
 app.add_typer(calc_app, name="calc")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(extract_app, name="extract")
+app.add_typer(evaluation_app, name="evaluate")
 VERSION = "0.1.0"
 MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
+
+
+@evaluation_app.callback(invoke_without_command=True)
+def evaluate_command(
+    ctx: typer.Context,
+    config: str = typer.Option(..., "--config", help="A, B, C, or D"),
+    offline: bool = typer.Option(False, "--offline"),
+    split: str = typer.Option("synthetic", "--split"),
+) -> None:
+    """Evaluate an explicitly selected ablation on a registered dataset split."""
+    if ctx.invoked_subcommand is not None:
+        return
+    if not offline:
+        typer.echo("evaluation requires --offline; remote calls are disabled", err=True)
+        raise typer.Exit(code=2)
+    try:
+        from .evaluation.dataset import load_dataset
+        from .evaluation.runner import evaluate
+
+        result = evaluate(config, load_dataset(split))
+    except (ValueError, OSError) as exc:
+        typer.echo(f"evaluation refused: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, sort_keys=True))
+
+
+@app.command("ui-smoke")
+def ui_smoke() -> None:
+    """Launch the workbench in Streamlit's in-process headless test runner."""
+    from .ui.components import filter_cases
+    from .ui.queue import ReviewStore
+
+    try:
+        app_test_api = importlib.import_module("streamlit.testing.v1")
+    except ImportError:
+        typer.echo("UI smoke requires the optional ui dependency extra.", err=True)
+        raise typer.Exit(code=2) from None
+
+    if filter_cases([]) != []:
+        raise typer.Exit(code=1)
+    ui_path = (Path(__file__).parent / "ui" / "app.py").resolve()
+    app_test = app_test_api.AppTest.from_file(str(ui_path)).run(timeout=20)
+    if app_test.exception:
+        typer.echo(f"UI headless launch failed: {app_test.exception[0].message}", err=True)
+        raise typer.Exit(code=1)
+    _ = ReviewStore().events()
+    typer.echo("UI headless launch passed.")
 
 
 @extract_app.command("fixture")

@@ -75,3 +75,8 @@ plugins = ["pydantic.mypy"]
 # Resolve the project's `src.*` package from this checkout before site-packages.
 mypy_path = "$MYPY_CONFIG_FILE_DIR"
 explicit_package_bases = true
+follow_imports_for_stubs = true
+
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*"]
+follow_imports = "skip"

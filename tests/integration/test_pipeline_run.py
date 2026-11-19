@@ -87,6 +87,8 @@ def test_reviewer_correction_is_appended_and_recalculated() -> None:
 
 
 def test_blocked_cli_run_returns_nonzero(tmp_path) -> None:
+    from uuid import uuid4
+
     from src.cli import app
     from typer.testing import CliRunner
 
@@ -98,7 +100,7 @@ def test_blocked_cli_run_returns_nonzero(tmp_path) -> None:
             "--case",
             "missing-evidence",
             "--run-id",
-            f"blocked-{tmp_path.name}",
+            f"blocked-{tmp_path.name}-{uuid4().hex}",
             "--output",
             str(tmp_path / "blocked.json"),
         ],
