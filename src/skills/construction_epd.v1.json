@@ -1,0 +1,16 @@
+{
+  "skill_id": "construction_epd",
+  "version": "1.0.0",
+  "supported_categories": ["construction_epd"],
+  "supported_methods": ["EN 15804", "ISO 14025"],
+  "standard_versions": ["EN 15804+A1", "EN 15804+A2", "ISO 14025 as reported"],
+  "terminology_rules": ["retain standard edition", "retain declared unit", "retain physical properties as stated"],
+  "indicator_rules": ["distinguish GWP-total, fossil, biogenic, luluc", "do not map A1 GWP to A2 GWP-total without evidence"],
+  "field_selection": ["report_title", "manufacturer", "product_variants", "declared_units", "conversion_properties", "lifecycle_values"],
+  "variant_scenario_rules": ["never choose among variants without explicit evidence", "keep scenarios separate"],
+  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "UNIT_UNPARSEABLE", "TABLE_CELL_LINK_UNCERTAIN"],
+  "examples": ["combined A1-A3 remains distinct from A1/A2/A3 rows"],
+  "prohibited_inferences": ["sum lifecycle modules", "substitute GWP sub-indicator", "infer missing physical property"],
+  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
+  "regression_fixture_ids": ["clean-a1-a3", "disaggregated-a1-a2-a3", "density-grammage-bridge"]
+}

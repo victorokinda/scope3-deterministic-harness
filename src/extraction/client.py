@@ -1,0 +1,127 @@
+"""Structured extraction protocol, offline mock, and optional Instructor/OpenAI adapter."""
+
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Protocol, cast
+from uuid import NAMESPACE_URL, uuid5
+
+from ..ingestion.parsers import ParsedDocument
+from ..models.config import ModelConfig
+from ..models.enums import DocumentCategory
+from ..models.extraction import EPDExtractionResult
+from .grounding import validate_grounding
+from .parsers import ExtractionPayload, build_extraction_request, select_requested_fields
+from .profiles import ExtractionProfile
+from .prompts import SYSTEM_PROMPT, prompt_hash
+from .skills import ClimateSkill
+
+
+class StructuredExtractionClient(Protocol):
+    def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]: ...
+
+
+class MockExtractionClient:
+    """Returns explicitly supplied fixture output and performs no network activity."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+
+    def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
+        _ = request, system_prompt
+        return self.payload
+
+
+class InstructorOpenAIClient:
+    """Optional remote structured-output adapter; credentials never enter result metadata."""
+
+    def __init__(self, config: ModelConfig) -> None:
+        if config.provider != "openai":
+            raise ValueError(f"unsupported extraction provider: {config.provider}")
+        if config.api_key is None:
+            raise ValueError("OpenAI extraction requires an API key")
+        try:
+            import instructor  # type: ignore[import-not-found]
+            from openai import OpenAI  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError("install the extraction extra to use the OpenAI provider") from exc
+        raw = OpenAI(api_key=config.api_key.get_secret_value(), base_url=config.endpoint)
+        self.client = instructor.from_openai(raw)
+        self.config = config
+
+    def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
+        response = self.client.chat.completions.create(
+            model=self.config.model_id,
+            temperature=0,
+            seed=self.config.seed,
+            response_model=ExtractionPayload,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(request, sort_keys=True)},
+            ],
+        )
+        return cast(dict[str, Any], response.model_dump(mode="json"))
+
+
+def extract(
+    document: ParsedDocument,
+    profile: ExtractionProfile,
+    skill: ClimateSkill,
+    model_config: ModelConfig,
+    *,
+    client: StructuredExtractionClient | None = None,
+) -> EPDExtractionResult:
+    if document.document_sha256 is None:
+        raise ValueError("parsed document must have a content hash")
+    if skill.skill_id not in {"construction_epd", "it_equipment_pcf"}:
+        raise ValueError("unsupported climate skill")
+    expected = {
+        "construction_epd": DocumentCategory.CONSTRUCTION_EPD,
+        "it_equipment_pcf": DocumentCategory.IT_EQUIPMENT_PCF,
+    }[skill.skill_id]
+    if expected.value not in skill.supported_categories:
+        raise ValueError("skill category contract is inconsistent")
+    active_client = client or InstructorOpenAIClient(model_config)
+    request = build_extraction_request(document, profile, skill, model_config)
+    payload = active_client.extract(
+        request={
+            "document": request.document,
+            "profile": request.profile,
+            "skill": request.skill,
+            "model": request.model,
+        },
+        system_prompt=SYSTEM_PROMPT,
+    )
+    selected = select_requested_fields(payload, profile)
+    selected.setdefault("validation_status", "needs_review")
+    result = EPDExtractionResult.model_validate(
+        {
+            "extraction_id": str(
+                uuid5(
+                    NAMESPACE_URL,
+                    f"{document.document_sha256}:{profile.content_hash()}:{skill.sha256}:{model_config.model_id}",
+                )
+            ),
+            "document_id": document.document_id,
+            "document_sha256": document.document_sha256,
+            "category": expected,
+            "decision_purpose": profile.purpose,
+            "extraction_profile_id": profile.profile_id,
+            "extraction_profile_version": profile.version,
+            "extraction_profile_sha256": profile.content_hash(),
+            "skill_id": skill.skill_id,
+            "skill_version": skill.version,
+            "skill_sha256": skill.sha256,
+            "schema_version": "1.0.0",
+            "model_provider": model_config.provider,
+            "model_id": model_config.model_id,
+            "model_version_or_digest": model_config.model_version,
+            "prompt_sha256": prompt_hash(),
+            "inference_parameters": {"temperature": Decimal("0"), "seed": model_config.seed},
+            "generated_at": datetime.now(UTC),
+            "attempt_number": 1,
+            **selected,
+        }
+    )
+    validate_grounding(document, result, profile)
+    return result

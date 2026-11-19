@@ -1,0 +1,1031 @@
+{
+  "$defs": {
+    "CanonicalUnit": {
+      "enum": [
+        "kg",
+        "g",
+        "metric_ton",
+        "m^2",
+        "m^3",
+        "piece",
+        "linear_meter",
+        "kWh",
+        "kg_CO2e",
+        "metric_ton_CO2e",
+        "unknown"
+      ],
+      "title": "CanonicalUnit",
+      "type": "string"
+    },
+    "ConversionProperty": {
+      "additionalProperties": false,
+      "properties": {
+        "citation_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Citation Ids",
+          "type": "array"
+        },
+        "denominator_unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalUnit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "epistemic_status": {
+          "$ref": "#/$defs/EpistemicStatus"
+        },
+        "mapping_status": {
+          "title": "Mapping Status",
+          "type": "string"
+        },
+        "numerator_unit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalUnit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "product_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Product Scope"
+        },
+        "property_id": {
+          "minLength": 1,
+          "title": "Property Id",
+          "type": "string"
+        },
+        "property_name_canonical": {
+          "title": "Property Name Canonical",
+          "type": "string"
+        },
+        "property_name_raw": {
+          "title": "Property Name Raw",
+          "type": "string"
+        },
+        "unit_raw": {
+          "title": "Unit Raw",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "value_raw": {
+          "title": "Value Raw",
+          "type": "string"
+        },
+        "variant_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Scope"
+        }
+      },
+      "required": [
+        "property_id",
+        "property_name_raw",
+        "property_name_canonical",
+        "value_raw",
+        "unit_raw",
+        "citation_ids",
+        "mapping_status",
+        "epistemic_status"
+      ],
+      "title": "ConversionProperty",
+      "type": "object"
+    },
+    "DeclaredUnitClaim": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_unit": {
+          "$ref": "#/$defs/CanonicalUnit"
+        },
+        "citation_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Citation Ids",
+          "type": "array"
+        },
+        "epistemic_status": {
+          "$ref": "#/$defs/EpistemicStatus"
+        },
+        "functional_or_declared": {
+          "title": "Functional Or Declared",
+          "type": "string"
+        },
+        "quantity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantity"
+        },
+        "quantity_raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantity Raw"
+        },
+        "raw_text": {
+          "title": "Raw Text",
+          "type": "string"
+        },
+        "unit_mapping_status": {
+          "title": "Unit Mapping Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "raw_text",
+        "canonical_unit",
+        "unit_mapping_status",
+        "functional_or_declared",
+        "epistemic_status",
+        "citation_ids"
+      ],
+      "title": "DeclaredUnitClaim",
+      "type": "object"
+    },
+    "DocumentCategory": {
+      "enum": [
+        "construction_epd",
+        "it_equipment_pcf",
+        "unknown"
+      ],
+      "title": "DocumentCategory",
+      "type": "string"
+    },
+    "EpistemicStatus": {
+      "enum": [
+        "reported",
+        "inferred_mapping",
+        "reviewer_confirmed",
+        "unknown"
+      ],
+      "title": "EpistemicStatus",
+      "type": "string"
+    },
+    "ExtractionUncertainty": {
+      "additionalProperties": false,
+      "properties": {
+        "affected_field_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Field Paths",
+          "type": "array"
+        },
+        "alternatives": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        },
+        "citation_ids": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Citation Ids",
+          "type": "array"
+        },
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "severity": {
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message",
+        "affected_field_paths"
+      ],
+      "title": "ExtractionUncertainty",
+      "type": "object"
+    },
+    "LifecycleClaim": {
+      "additionalProperties": false,
+      "description": "Raw and proposed normalized source claim; it contains no calculated value.",
+      "properties": {
+        "allocation_basis": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Allocation Basis"
+        },
+        "assurance_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Assurance Status"
+        },
+        "assurance_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Assurance Type"
+        },
+        "boundary_raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Boundary Raw"
+        },
+        "citation_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Citation Ids",
+          "type": "array"
+        },
+        "epistemic_status": {
+          "$ref": "#/$defs/EpistemicStatus",
+          "default": "reported"
+        },
+        "geography": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Geography"
+        },
+        "indicator_canonical": {
+          "title": "Indicator Canonical",
+          "type": "string"
+        },
+        "indicator_raw": {
+          "title": "Indicator Raw",
+          "type": "string"
+        },
+        "mapping_status": {
+          "default": "unmapped",
+          "title": "Mapping Status",
+          "type": "string"
+        },
+        "module_canonical": {
+          "title": "Module Canonical",
+          "type": "string"
+        },
+        "module_raw": {
+          "title": "Module Raw",
+          "type": "string"
+        },
+        "parse_notes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Parse Notes",
+          "type": "array"
+        },
+        "primary_data_share": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Data Share"
+        },
+        "product_variant_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Product Variant Id"
+        },
+        "reported_method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reported Method"
+        },
+        "reporting_period": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reporting Period"
+        },
+        "scenario_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scenario Id"
+        },
+        "secondary_data_share": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Secondary Data Share"
+        },
+        "technology_representativeness": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Technology Representativeness"
+        },
+        "unit_canonical": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Canonical"
+        },
+        "unit_raw": {
+          "title": "Unit Raw",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "value_id": {
+          "minLength": 1,
+          "title": "Value Id",
+          "type": "string"
+        },
+        "value_raw": {
+          "title": "Value Raw",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value_id",
+        "indicator_raw",
+        "indicator_canonical",
+        "module_raw",
+        "module_canonical",
+        "value_raw",
+        "unit_raw",
+        "citation_ids"
+      ],
+      "title": "LifecycleClaim",
+      "type": "object"
+    },
+    "ProductVariantClaim": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Attributes",
+          "type": "object"
+        },
+        "citation_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Citation Ids",
+          "type": "array"
+        },
+        "manufacturer_raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Manufacturer Raw"
+        },
+        "model_or_sku_raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Or Sku Raw"
+        },
+        "product_name_raw": {
+          "title": "Product Name Raw",
+          "type": "string"
+        },
+        "variant_id": {
+          "minLength": 1,
+          "title": "Variant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant_id",
+        "product_name_raw",
+        "citation_ids"
+      ],
+      "title": "ProductVariantClaim",
+      "type": "object"
+    },
+    "SourceCitation": {
+      "additionalProperties": false,
+      "description": "Evidence pointer aligned with SPEC_01 §4 and SPEC_02 §3.",
+      "properties": {
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "citation_id": {
+          "minLength": 1,
+          "title": "Citation Id",
+          "type": "string"
+        },
+        "column_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Index"
+        },
+        "coordinate_space": {
+          "default": "pdf_points_unrotated_top_left",
+          "title": "Coordinate Space",
+          "type": "string"
+        },
+        "document_id": {
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "document_sha256": {
+          "title": "Document Sha256",
+          "type": "string"
+        },
+        "element_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Element Id"
+        },
+        "html_content_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Html Content Sha256"
+        },
+        "html_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Html Url"
+        },
+        "page_height": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Height"
+        },
+        "page_number": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Number"
+        },
+        "page_width": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Width"
+        },
+        "row_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Index"
+        },
+        "source_artifact_id": {
+          "minLength": 1,
+          "title": "Source Artifact Id",
+          "type": "string"
+        },
+        "table_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table Id"
+        },
+        "text_excerpt": {
+          "title": "Text Excerpt",
+          "type": "string"
+        },
+        "xlsx_range": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Xlsx Range"
+        },
+        "xlsx_sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Xlsx Sheet"
+        }
+      },
+      "required": [
+        "citation_id",
+        "document_id",
+        "document_sha256",
+        "source_artifact_id",
+        "text_excerpt"
+      ],
+      "title": "SourceCitation",
+      "type": "object"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.1.0:EPDExtractionResult",
+  "additionalProperties": false,
+  "description": "Phase 3 extraction contract. Distinct from the SPEC_03 calculation handover.",
+  "properties": {
+    "attempt_number": {
+      "maximum": 3,
+      "minimum": 1,
+      "title": "Attempt Number",
+      "type": "integer"
+    },
+    "category": {
+      "$ref": "#/$defs/DocumentCategory"
+    },
+    "citations": {
+      "items": {
+        "$ref": "#/$defs/SourceCitation"
+      },
+      "title": "Citations",
+      "type": "array"
+    },
+    "composite_confidence": {
+      "default": "0",
+      "title": "Composite Confidence",
+      "type": "string"
+    },
+    "confidence_components": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Confidence Components",
+      "type": "object"
+    },
+    "conversion_properties": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ConversionProperty"
+      },
+      "title": "Conversion Properties",
+      "type": "array"
+    },
+    "decision_purpose": {
+      "title": "Decision Purpose",
+      "type": "string"
+    },
+    "declared_units": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/DeclaredUnitClaim"
+      },
+      "title": "Declared Units",
+      "type": "array"
+    },
+    "document_id": {
+      "minLength": 1,
+      "title": "Document Id",
+      "type": "string"
+    },
+    "document_sha256": {
+      "title": "Document Sha256",
+      "type": "string"
+    },
+    "extraction_id": {
+      "minLength": 1,
+      "title": "Extraction Id",
+      "type": "string"
+    },
+    "extraction_profile_id": {
+      "minLength": 1,
+      "title": "Extraction Profile Id",
+      "type": "string"
+    },
+    "extraction_profile_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Extraction Profile Sha256"
+    },
+    "extraction_profile_version": {
+      "title": "Extraction Profile Version",
+      "type": "string"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "inference_parameters": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "title": "Inference Parameters",
+      "type": "object"
+    },
+    "lifecycle_values": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/LifecycleClaim"
+      },
+      "title": "Lifecycle Values",
+      "type": "array"
+    },
+    "manufacturer": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Manufacturer"
+    },
+    "model_id": {
+      "title": "Model Id",
+      "type": "string"
+    },
+    "model_provider": {
+      "title": "Model Provider",
+      "type": "string"
+    },
+    "model_version_or_digest": {
+      "title": "Model Version Or Digest",
+      "type": "string"
+    },
+    "product_variants": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ProductVariantClaim"
+      },
+      "title": "Product Variants",
+      "type": "array"
+    },
+    "prompt_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Prompt Sha256"
+    },
+    "report_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Report Id"
+    },
+    "report_title": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Report Title"
+    },
+    "reported_metadata": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "title": "Reported Metadata",
+      "type": "object"
+    },
+    "schema_version": {
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "skill_id": {
+      "minLength": 1,
+      "title": "Skill Id",
+      "type": "string"
+    },
+    "skill_sha256": {
+      "title": "Skill Sha256",
+      "type": "string"
+    },
+    "skill_version": {
+      "title": "Skill Version",
+      "type": "string"
+    },
+    "uncertainties": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExtractionUncertainty"
+      },
+      "title": "Uncertainties",
+      "type": "array"
+    },
+    "validation_status": {
+      "title": "Validation Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "extraction_id",
+    "document_id",
+    "document_sha256",
+    "category",
+    "decision_purpose",
+    "extraction_profile_id",
+    "extraction_profile_version",
+    "skill_id",
+    "skill_version",
+    "skill_sha256",
+    "schema_version",
+    "model_provider",
+    "model_id",
+    "model_version_or_digest",
+    "inference_parameters",
+    "generated_at",
+    "citations",
+    "validation_status",
+    "attempt_number"
+  ],
+  "title": "EPDExtractionResult",
+  "type": "object",
+  "x-schema-version": "1.1.0"
+}
