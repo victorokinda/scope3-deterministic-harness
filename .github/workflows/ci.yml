@@ -15,7 +15,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.11
       - name: Install development environment
-        run: uv sync --extra dev
+        run: uv sync --extra dev --extra ingestion
       - name: Lint
         run: uv run ruff check src tests
       - name: Format check

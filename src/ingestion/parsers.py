@@ -400,7 +400,7 @@ class DoclingParser:
         except PackageNotFoundError as exc:
             raise _parse_error(
                 ExceptionCode.PARSE_FAILED,
-                "Cannot determine the installed Docling version; install the ingestion extra.",
+                "Cannot determine the installed Docling version; install the docling extra.",
                 cause=exc,
             ) from exc
         self.configuration = {

@@ -175,7 +175,7 @@ def load_ledger(path: Path, *, mapping_path: Path) -> LedgerLoadResult:
                     import pycountry
                 except ImportError as exc:
                     raise ValueError(
-                        "ISO currency validation requires the ingestion extra"
+                        "ISO currency validation requires pycountry; install project dependencies"
                     ) from exc
                 if pycountry.currencies.get(alpha_3=currency) is None:
                     raise ValueError(f"currency is not a recognized ISO 4217 code: {currency}")
