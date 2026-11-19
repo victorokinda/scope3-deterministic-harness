@@ -1,7 +1,7 @@
 """Command line entry point for version and contract checks."""
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -11,6 +11,7 @@ from typing import Annotated
 import typer
 
 from .calculator.engine import calculate_line
+from .calculator.results import canonical_hash
 from .contracts import build_json_schemas, validate_contract_bundle
 from .exceptions import ContractError
 from .ingestion.cache import ParseCache, build_parse_artifact
@@ -25,9 +26,12 @@ from .ingestion.parsers import (
 )
 from .ingestion.registry import DocumentRegistryStore
 from .ingestion.sources import read_captured_html, read_xlsx
-from .models.calculation import ActivityInput, SelectedMetric
+from .lineage.manifest import RunStore, write_manifest
+from .lineage.verify import verify_file, verify_manifest
+from .models.calculation import ActivityInput, SelectedMetric, ValidatedCalculationInput
 from .models.config import ModelConfig
 from .models.enums import CalculationMethod, DocumentCategory, ScopeCategory
+from .pipeline.runner import DefaultServices, RunInput, run_case
 
 app = typer.Typer(no_args_is_help=True, invoke_without_command=True)
 contracts_app = typer.Typer(no_args_is_help=True, invoke_without_command=True)
@@ -510,6 +514,175 @@ def inspect_artifact(
             f"artifact={path} "
             f"keys={','.join(sorted(payload)) if isinstance(payload, dict) else 'non-object'}"
         )
+    )
+
+
+@app.command("run")
+def pipeline_run(
+    offline: Annotated[bool, typer.Option("--offline")] = False,
+    case: Annotated[str, typer.Option("--case")] = ...,  # type: ignore[assignment]
+    run_id: Annotated[str, typer.Option("--run-id")] = ...,  # type: ignore[assignment]
+    output: Annotated[Path, typer.Option("--output")] = ...,  # type: ignore[assignment]
+) -> None:
+    """Run the bundled deterministic case offline."""
+    if not offline:
+        typer.echo("pipeline run requires --offline", err=True)
+        raise typer.Exit(code=2)
+    try:
+        store = RunStore()
+
+        def persist(identifier: str, data: dict[str, object]) -> None:
+            store.save(identifier, data)
+
+        services = replace(DefaultServices(), persist=persist)
+        result = run_case(_pipeline_fixture(case, run_id), services)
+        write_manifest(output, result.manifest)
+    except FileExistsError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    except (ValueError, KeyError, OSError) as exc:
+        typer.echo(f"pipeline run failed: {type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    typer.echo(f"run_id={run_id} state={result.state.value} output={output}")
+    if result.state.value != "CALCULATED":
+        raise typer.Exit(code=1)
+
+
+@app.command("verify")
+def pipeline_verify(manifest: Path) -> None:
+    errors = verify_file(manifest)
+    if errors:
+        for error in errors:
+            typer.echo(error, err=True)
+        raise typer.Exit(code=1)
+    typer.echo("manifest verified")
+
+
+@app.command("replay")
+def pipeline_replay(run_id: str) -> None:
+    from .calculator.engine import calculate_project
+
+    try:
+        manifest = RunStore().load(run_id)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"run unavailable: {type(exc).__name__}", err=True)
+        raise typer.Exit(code=2) from exc
+    errors = verify_manifest(manifest)
+    if errors:
+        typer.echo("run manifest failed verification", err=True)
+        raise typer.Exit(code=1)
+    if not manifest.get("handover"):
+        typer.echo("stored handover unavailable", err=True)
+        raise typer.Exit(code=3)
+    try:
+        handover = ValidatedCalculationInput.model_validate(manifest["handover"])
+        result = calculate_project(handover)
+    except Exception as exc:
+        typer.echo(f"replay failed: {type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    typer.echo(
+        f"run_id={run_id} handover_hash={manifest['handoverHash']} "
+        f"result_hash={canonical_hash(result)}"
+    )
+
+
+def _pipeline_fixture(case_id: str, run_id: str) -> RunInput:
+    from .models.calculation import ActivityInput, SelectedMetric
+
+    if case_id not in {"clean-a1-a3", "missing-evidence"}:
+        raise ValueError(f"unknown pipeline case: {case_id}")
+    digest = "a" * 64
+    extraction = {
+        "extraction_id": "fixture-extraction",
+        "document_id": "synthetic-clean-a1-a3",
+        "document_sha256": digest,
+        "citations": [
+            {
+                "citation_id": "fixture-citation",
+                "document_id": "synthetic-clean-a1-a3",
+                "document_sha256": digest,
+            }
+        ],
+        "lifecycle_values": [
+            {"value_raw": "1.25", "value": "1.25", "citation_ids": ["fixture-citation"]}
+        ],
+    }
+    facts = {
+        name: True
+        for name in (
+            "declared_unit",
+            "product_variant",
+            "method_indicator_boundary",
+            "lifecycle_completeness",
+            "scenario_selection",
+            "factor_data_quality",
+            "hybrid_component_overlap",
+            "category_policy",
+            "acquisition_year",
+            "spend_normalization",
+            "dimensional_plausibility",
+            "lineage_resolution",
+            "table_cell_linkage",
+            "distinction",
+        )
+    }
+    if case_id == "missing-evidence":
+        facts["lineage_resolution"] = False
+    metric = SelectedMetric(
+        value_id="fixture-value",
+        source_document_sha256=digest,
+        source_value=Decimal("1.25"),
+        source_unit="kg CO2e/piece",
+        canonical_unit="kg_CO2e/piece",
+        indicator_raw="GWP-total",
+        indicator_canonical="GWP-total",
+        boundary_raw="A1-A3",
+        boundary_canonical="A1-A3",
+        scenario_id="reported",
+        product_id="fixture-product",
+        product_variant_id="fixture-variant",
+        citation_ids=("fixture-citation",),
+        selection_event_id="event-selection",
+    )
+    activity = ActivityInput(
+        ledger_row_id="fixture-line",
+        quantity_raw="1",
+        quantity=Decimal("1"),
+        purchase_unit_raw="piece",
+        purchase_unit_canonical="piece",
+        product_variant_id="fixture-variant",
+        selected_metric=metric,
+        scope_category=ScopeCategory.CATEGORY_1,
+        scope_category_event_id="event-category",
+        calculation_method=CalculationMethod.SUPPLIER_SPECIFIC,
+        calculation_method_event_id="event-method",
+        reporting_year=2025,
+        method_rationale="synthetic fixture",
+        method_policy_version="1",
+        factor_boundary_status="cradle_to_gate",
+        factor_assurance_status="unknown",
+        included_module_ids=("A1-A3",),
+        inclusion_event_ids=("event-inclusion",),
+    )
+    handover = ValidatedCalculationInput(
+        handover_id=f"handover-{run_id}",
+        project_id="clean-project",
+        activities=(activity,),
+        requested_aggregation_id="aggregate-clean",
+        aggregation_decision_event_id="event-aggregate",
+        skill_versions=("construction_epd@1.0.0",),
+        schema_version="1.1.0",
+        validator_version="1.0.0",
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    return RunInput(
+        case_id=case_id,
+        project_id="clean-project",
+        run_id=run_id,
+        extraction=extraction,
+        handover=handover,
+        source_hashes=(digest,),
+        facts=facts,
     )
 
 
