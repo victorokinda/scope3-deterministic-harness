@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.2.0:CostSchedule",
+  "$id": "urn:scope3:contracts:1.4.0:CostSchedule",
   "additionalProperties": false,
   "properties": {
     "currency": {
@@ -52,5 +52,5 @@
   ],
   "title": "CostSchedule",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }

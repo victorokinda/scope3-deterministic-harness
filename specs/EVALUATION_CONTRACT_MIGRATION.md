@@ -1,6 +1,8 @@
 # Evaluation contract migration notes
 
-**Target evaluation contract:** object version 0.2.0, generated schema bundle 1.2.0.
+**Target evaluation contract:** object version 0.2.0, generated schema bundle 1.4.0.
+
+The 1.3.0 schema bundle added required project purpose and typed analysis dimensions. Bundle 1.4.0 adds `default` to the purpose enum and pins project purpose into run/comparison manifests. Historical project/run manifests remain unchanged; readers may expose absent purpose/dimensions as unavailable but must not infer them from paths or source filenames. New evaluation projects must declare purpose and explicit case dimensions.
 
 ## Historical manifests and runs
 

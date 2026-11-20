@@ -11,6 +11,15 @@
       "title": "AccessBasis",
       "type": "string"
     },
+    "EvaluationPurpose": {
+      "enum": [
+        "default",
+        "capstone",
+        "optimization"
+      ],
+      "title": "EvaluationPurpose",
+      "type": "string"
+    },
     "ExternalProcessingAuthorization": {
       "additionalProperties": false,
       "properties": {
@@ -203,12 +212,24 @@
       "type": "object"
     }
   },
-  "$id": "urn:scope3:contracts:1.2.0:EvaluationProject",
+  "$id": "urn:scope3:contracts:1.4.0:EvaluationProject",
   "additionalProperties": false,
   "properties": {
     "ablation_reference_tier": {
       "default": "frontier_high",
       "title": "Ablation Reference Tier",
+      "type": "string"
+    },
+    "complexity_classes": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Complexity Classes",
+      "type": "array"
+    },
+    "complexity_taxonomy_version": {
+      "title": "Complexity Taxonomy Version",
       "type": "string"
     },
     "contract_version": {
@@ -245,6 +266,9 @@
       "title": "Project Id",
       "type": "string"
     },
+    "purpose": {
+      "$ref": "#/$defs/EvaluationPurpose"
+    },
     "retention_policy": {
       "$ref": "#/$defs/RetentionPolicy"
     },
@@ -259,6 +283,9 @@
   },
   "required": [
     "project_id",
+    "purpose",
+    "complexity_taxonomy_version",
+    "complexity_classes",
     "name",
     "created_at",
     "retention_policy",
@@ -266,5 +293,5 @@
   ],
   "title": "EvaluationProject",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }

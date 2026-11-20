@@ -4,9 +4,13 @@ import pytest
 from pydantic import ValidationError
 from src.models.evaluation import (
     AccessBasis,
+    AnalysisDimensions,
+    DocumentType,
     EvaluationProject,
+    EvaluationPurpose,
     ExternalProcessingAuthorization,
     MetricValue,
+    RenderingClass,
     RetentionPolicy,
     RightsStatus,
     SourceRightsRecord,
@@ -36,6 +40,9 @@ def test_rights_status_does_not_determine_evaluation_eligibility() -> None:
 def test_project_requires_safe_retention_and_explicit_three_tier_plan() -> None:
     project = EvaluationProject(
         project_id="p1",
+        purpose=EvaluationPurpose.CAPSTONE,
+        complexity_taxonomy_version="v1",
+        complexity_classes=("simple", "unknown"),
         name="synthetic",
         created_at=NOW,
         retention_policy=RetentionPolicy(
@@ -52,6 +59,9 @@ def test_project_requires_safe_retention_and_explicit_three_tier_plan() -> None:
     with pytest.raises(ValidationError):
         EvaluationProject(
             project_id="p2",
+            purpose=EvaluationPurpose.OPTIMIZATION,
+            complexity_taxonomy_version="v1",
+            complexity_classes=("simple", "unknown"),
             name="bad",
             created_at=NOW,
             retention_policy=project.retention_policy,
@@ -96,4 +106,22 @@ def test_metrics_do_not_encode_na_as_zero() -> None:
     with pytest.raises(ValidationError):
         MetricValue(
             name="f1", status="not_run", value=0, sample_count=0, evidence_class="synthetic"
+        )
+
+
+def test_analysis_dimensions_keep_epd_pcf_and_per_distinct():
+    dims = AnalysisDimensions(
+        document_type=DocumentType.IT_EQUIPMENT_PER,
+        source_format="application/pdf",
+        rendering_class=RenderingClass.SCANNED,
+        complexity_class="complex",
+        complexity_taxonomy_version="v1",
+    )
+    assert dims.document_type == DocumentType.IT_EQUIPMENT_PER
+    with pytest.raises(ValidationError):
+        AnalysisDimensions(
+            source_format="application/pdf",
+            rendering_class=RenderingClass.NATIVE,
+            complexity_class="simple",
+            complexity_taxonomy_version="v1",
         )

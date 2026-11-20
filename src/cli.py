@@ -49,27 +49,96 @@ VERSION = "0.1.0"
 MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 
 
-@evaluation_app.callback(invoke_without_command=True)
-def evaluate_command(
-    ctx: typer.Context,
-    config: str = typer.Option(..., "--config", help="A, B, C, or D"),
+@evaluation_app.command("run")
+def evaluation_run(
+    project: Path = typer.Option(  # noqa: B008
+        ...,
+        "--project",
+        exists=True,
+        file_okay=False,
+        help="Project directory; purpose comes from project.json",
+    ),
+    split: str = typer.Option(..., "--split"),
+    tiers: str = typer.Option("all", "--tiers"),
+    run_label: str = typer.Option("iteration", "--run-label"),
     offline: bool = typer.Option(False, "--offline"),
-    split: str = typer.Option("synthetic", "--split"),
+    intent: str | None = typer.Option(None, "--intent"),
+    plan: Path | None = typer.Option(None, "--plan", exists=True, dir_okay=False),  # noqa: B008
 ) -> None:
-    """Evaluate an explicitly selected ablation on a registered dataset split."""
-    if ctx.invoked_subcommand is not None:
-        return
-    if not offline:
-        typer.echo("evaluation requires --offline; remote calls are disabled", err=True)
-        raise typer.Exit(code=2)
+    """Run the offline scaffold using the output purpose declared in project.json."""
     try:
-        from .evaluation.dataset import load_dataset
-        from .evaluation.runner import evaluate
+        from .evaluation.workflow import run
 
-        result = evaluate(config, load_dataset(split))
-    except (ValueError, OSError) as exc:
-        typer.echo(f"evaluation refused: {exc}", err=True)
+        typer.echo(
+            json.dumps(run(project, split, tiers, run_label, offline, intent, plan), sort_keys=True)
+        )
+    except (ValueError, OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        typer.echo(json.dumps({"status": "failed", "error": str(exc)}), err=True)
         raise typer.Exit(code=2) from exc
+
+
+@evaluation_app.command("compare")
+def evaluation_compare(
+    run_id: list[str] = typer.Option(..., "--run-id"),  # noqa: B008
+    project: Path = typer.Option(..., "--project"),  # noqa: B008
+) -> None:
+    """Create a paired comparison from saved runs."""
+    if len(run_id) < 2:
+        raise typer.BadParameter("compare requires at least two --run-id values")
+    from .evaluation.workflow import compare_saved_runs
+
+    result = compare_saved_runs(project.resolve() / "artifacts", run_id)
+    typer.echo(json.dumps({**result, "run_ids": run_id}, sort_keys=True))
+
+
+@evaluation_app.command("list")
+def evaluation_list(
+    project: Path = typer.Option(..., "--project", exists=True, file_okay=False),  # noqa: B008
+) -> None:
+    """List project runs."""
+    from .evaluation.workflow import list_runs
+
+    runs = list_runs(project)
+    typer.echo(
+        json.dumps(
+            {
+                "status": "complete",
+                "runs": runs,
+                "artifact_paths": [r["artifact_path"] for r in runs],
+            },
+            sort_keys=True,
+        )
+    )
+
+
+@evaluation_app.command("verify")
+def evaluation_verify(
+    run_id: str = typer.Option(..., "--run-id"),  # noqa: B008
+    project: Path = typer.Option(..., "--project"),  # noqa: B008
+) -> None:
+    """Verify saved run artifact hashes."""
+    from .evaluation.workflow import verify_run
+
+    result = verify_run(project.resolve() / "artifacts" / "runs" / run_id)
+    typer.echo(json.dumps(result, sort_keys=True))
+    if result["status"] != "verified":
+        raise typer.Exit(code=1)
+
+
+@evaluation_app.command("report")
+def evaluation_report(
+    run_id: str = typer.Option(..., "--run-id"),
+    project: Path = typer.Option(..., "--project"),  # noqa: B008
+    fmt: str = typer.Option("markdown", "--format"),
+) -> None:
+    """Return or regenerate the report artifact selected by project purpose."""
+    if fmt not in {"markdown", "json", "csv"}:
+        raise typer.BadParameter("format must be markdown, json, or csv")
+    from .evaluation.workflow import report_run
+
+    result = report_run(
+        project.resolve() / "artifacts" / "runs" / run_id, "md" if fmt == "markdown" else fmt
+    )
     typer.echo(json.dumps(result, sort_keys=True))
 
 

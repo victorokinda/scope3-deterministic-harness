@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.2.0:CalculationTrace",
+  "$id": "urn:scope3:contracts:1.4.0:CalculationTrace",
   "additionalProperties": false,
   "properties": {
     "calculator_version": {
@@ -58,5 +58,5 @@
   ],
   "title": "CalculationTrace",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }

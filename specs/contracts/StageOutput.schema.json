@@ -13,7 +13,7 @@
       "type": "string"
     }
   },
-  "$id": "urn:scope3:contracts:1.2.0:StageOutput",
+  "$id": "urn:scope3:contracts:1.4.0:StageOutput",
   "additionalProperties": false,
   "properties": {
     "completed_at": {
@@ -97,5 +97,5 @@
   ],
   "title": "StageOutput",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }

@@ -51,7 +51,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:scope3:contracts:1.2.0:AnnotationRecord",
+  "$id": "urn:scope3:contracts:1.4.0:AnnotationRecord",
   "additionalProperties": false,
   "properties": {
     "adjudication_reference": {
@@ -118,5 +118,5 @@
   ],
   "title": "AnnotationRecord",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }

@@ -18,6 +18,36 @@ class Split(StrEnum):
     HELD_OUT_TEST = "held_out_test"
 
 
+class EvaluationPurpose(StrEnum):
+    DEFAULT = "default"
+    CAPSTONE = "capstone"
+    OPTIMIZATION = "optimization"
+
+
+class DocumentType(StrEnum):
+    CONSTRUCTION_EPD = "construction_epd"
+    IT_EQUIPMENT_PCF = "it_equipment_pcf"
+    IT_EQUIPMENT_PER = "it_equipment_per"
+    UNKNOWN = "unknown"
+
+
+class RenderingClass(StrEnum):
+    NATIVE = "native"
+    SCANNED = "scanned"
+    UNKNOWN = "unknown"
+
+
+class AnalysisDimensions(StrictModel):
+    document_type: DocumentType
+    field: str | None = None
+    tier: str | None = None
+    split: Split | None = None
+    source_format: str
+    rendering_class: RenderingClass
+    complexity_class: str
+    complexity_taxonomy_version: str
+
+
 class SplitPermission(StrictModel):
     split: Split
     iteration_allowed: bool
@@ -113,6 +143,9 @@ class ExternalProcessingAuthorization(StrictModel):
 class EvaluationProject(StrictModel):
     contract_version: str = "0.2.0"
     project_id: Id
+    purpose: EvaluationPurpose
+    complexity_taxonomy_version: str
+    complexity_classes: tuple[str, ...] = Field(min_length=1)
     name: str
     created_at: datetime
     retention_policy: RetentionPolicy
@@ -257,6 +290,7 @@ class MetricValue(StrictModel):
     denominator: int | None = Field(default=None, ge=0)
     sample_count: int = Field(ge=0)
     evidence_class: str
+    dimensions: AnalysisDimensions | None = None
 
     @model_validator(mode="after")
     def metric_is_evidenced(self) -> MetricValue:
@@ -288,6 +322,7 @@ class EvaluationRunManifest(StrictModel):
     run_id: Id
     manifest_sha256: Hash256
     project_id: Id
+    project_purpose: EvaluationPurpose
     created_at: datetime
     code_revision: str
     runtime_name: str
@@ -344,6 +379,7 @@ class ComparisonManifest(StrictModel):
     contract_version: str = "0.2.0"
     comparison_id: Id
     project_id: Id
+    project_purpose: EvaluationPurpose
     created_at: datetime
     run_ids: tuple[Id, ...] = Field(min_length=1)
     run_manifest_hashes: tuple[Hash256, ...] = Field(min_length=1)

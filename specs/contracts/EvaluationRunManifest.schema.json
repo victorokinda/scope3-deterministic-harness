@@ -11,6 +11,73 @@
       "title": "AccessBasis",
       "type": "string"
     },
+    "AnalysisDimensions": {
+      "additionalProperties": false,
+      "properties": {
+        "complexity_class": {
+          "title": "Complexity Class",
+          "type": "string"
+        },
+        "complexity_taxonomy_version": {
+          "title": "Complexity Taxonomy Version",
+          "type": "string"
+        },
+        "document_type": {
+          "$ref": "#/$defs/DocumentType"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "rendering_class": {
+          "$ref": "#/$defs/RenderingClass"
+        },
+        "source_format": {
+          "title": "Source Format",
+          "type": "string"
+        },
+        "split": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Split"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tier"
+        }
+      },
+      "required": [
+        "document_type",
+        "source_format",
+        "rendering_class",
+        "complexity_class",
+        "complexity_taxonomy_version"
+      ],
+      "title": "AnalysisDimensions",
+      "type": "object"
+    },
     "CapstoneArtifactReference": {
       "additionalProperties": false,
       "properties": {
@@ -106,6 +173,16 @@
       "title": "DeterministicResultReference",
       "type": "object"
     },
+    "DocumentType": {
+      "enum": [
+        "construction_epd",
+        "it_equipment_pcf",
+        "it_equipment_per",
+        "unknown"
+      ],
+      "title": "DocumentType",
+      "type": "string"
+    },
     "EvaluationError": {
       "additionalProperties": false,
       "properties": {
@@ -170,6 +247,15 @@
       ],
       "title": "EvaluationError",
       "type": "object"
+    },
+    "EvaluationPurpose": {
+      "enum": [
+        "default",
+        "capstone",
+        "optimization"
+      ],
+      "title": "EvaluationPurpose",
+      "type": "string"
     },
     "ExternalProcessingAuthorization": {
       "additionalProperties": false,
@@ -238,6 +324,17 @@
           ],
           "default": null,
           "title": "Denominator"
+        },
+        "dimensions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnalysisDimensions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "evidence_class": {
           "title": "Evidence Class",
@@ -356,6 +453,15 @@
       ],
       "title": "ModelPredictionRecord",
       "type": "object"
+    },
+    "RenderingClass": {
+      "enum": [
+        "native",
+        "scanned",
+        "unknown"
+      ],
+      "title": "RenderingClass",
+      "type": "string"
     },
     "RightsStatus": {
       "enum": [
@@ -552,7 +658,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:scope3:contracts:1.2.0:EvaluationRunManifest",
+  "$id": "urn:scope3:contracts:1.4.0:EvaluationRunManifest",
   "additionalProperties": false,
   "properties": {
     "analysis_plan_sha256": {
@@ -666,6 +772,9 @@
       "title": "Project Id",
       "type": "string"
     },
+    "project_purpose": {
+      "$ref": "#/$defs/EvaluationPurpose"
+    },
     "prompt_sha256": {
       "title": "Prompt Sha256",
       "type": "string"
@@ -725,6 +834,7 @@
     "run_id",
     "manifest_sha256",
     "project_id",
+    "project_purpose",
     "created_at",
     "code_revision",
     "runtime_name",
@@ -746,5 +856,5 @@
   ],
   "title": "EvaluationRunManifest",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }

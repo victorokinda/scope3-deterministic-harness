@@ -1,5 +1,16 @@
 {
-  "$id": "urn:scope3:contracts:1.2.0:ComparisonManifest",
+  "$defs": {
+    "EvaluationPurpose": {
+      "enum": [
+        "default",
+        "capstone",
+        "optimization"
+      ],
+      "title": "EvaluationPurpose",
+      "type": "string"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.4.0:ComparisonManifest",
   "additionalProperties": false,
   "properties": {
     "comparison_id": {
@@ -26,6 +37,9 @@
       "title": "Project Id",
       "type": "string"
     },
+    "project_purpose": {
+      "$ref": "#/$defs/EvaluationPurpose"
+    },
     "run_ids": {
       "items": {
         "minLength": 1,
@@ -47,6 +61,7 @@
   "required": [
     "comparison_id",
     "project_id",
+    "project_purpose",
     "created_at",
     "run_ids",
     "run_manifest_hashes",
@@ -54,5 +69,5 @@
   ],
   "title": "ComparisonManifest",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }

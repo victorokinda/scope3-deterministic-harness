@@ -20,6 +20,7 @@ from .models.calculation import (
     ValidatedCalculationInput,
 )
 from .models.evaluation import (
+    AnalysisDimensions,
     AnnotationPass,
     AnnotationRecord,
     CapstoneArtifactReference,
@@ -51,7 +52,7 @@ from .models.extraction import (
     SourceCitation,
 )
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.4.0"
 MODELS: tuple[type[BaseModel], ...] = (
     ConversionProperty,
     LifecycleValue,
@@ -72,6 +73,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     CalculationResult,
     ProjectResult,
     EvaluationProject,
+    AnalysisDimensions,
     RetentionPolicy,
     SourceRightsRecord,
     ExternalProcessingAuthorization,

@@ -1,0 +1,24 @@
+{
+  "schema_version": "evaluation-project-v1",
+  "project_id": "synthetic-evaluation-project",
+  "purpose": "optimization",
+  "complexity_taxonomy_version": "fixture-v1",
+  "complexity_classes": ["simple", "moderate", "complex", "unknown"],
+  "retention": {"outside_git": true, "access_control": "synthetic fixture; local test workspace"},
+  "external_processing": {"enabled": false},
+  "tiers": {
+    "frontier_high": {"provider": "fake", "model_id": "fake-frontier", "model_version": "fixture-v1"},
+    "mid": {"provider": "fake", "model_id": "fake-mid", "model_version": "fixture-v1"},
+    "low": {"provider": "fake", "model_id": "fake-low", "model_version": "fixture-v1"}
+  },
+  "parser": {"name": "synthetic-json", "version": "1"},
+  "rubric": "fixture-rubric-v1",
+  "prompt": "synthetic prompt fixture v1",
+  "skills": ["skills/extraction.json"],
+  "cases": [{
+    "case_id": "synthetic-case-1", "family_id": "synthetic-family-1", "split": "development",
+    "analysis_dimensions": {"document_type":"construction_epd","source_format":"application/pdf","rendering_class":"native","complexity_class":"simple","complexity_taxonomy_version":"fixture-v1"},
+    "source_manifest": "sources/source.json", "ledger_manifest": "ledgers/ledger.json",
+    "labels": "labels/labels.json"
+  }]
+}

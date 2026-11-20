@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 from src.models.evaluation import (
+    EvaluationPurpose,
     EvaluationRunManifest,
     ExternalProcessingAuthorization,
     RunStatus,
@@ -19,6 +20,7 @@ def manifest(**changes: object) -> EvaluationRunManifest:
         run_id="run-1",
         manifest_sha256=HASH,
         project_id="project-1",
+        project_purpose=EvaluationPurpose.CAPSTONE,
         created_at=NOW,
         code_revision="git:synthetic-fixture",
         runtime_name="python",

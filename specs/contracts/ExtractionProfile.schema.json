@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.2.0:ExtractionProfile",
+  "$id": "urn:scope3:contracts:1.4.0:ExtractionProfile",
   "additionalProperties": false,
   "properties": {
     "decimal_separator": {
@@ -67,5 +67,5 @@
   ],
   "title": "ExtractionProfile",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.4.0"
 }
