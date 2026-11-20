@@ -8,5 +8,10 @@ These files preserve authoring prompts and task-specific agent instructions. The
 - [Evaluation and ablation playbook](../07_Evaluation_and_Ablation_Playbook.md)
 - [Approved Phase 7 study decisions](../../specs/PHASE_7_EVALUATION_DECISIONS.md)
 - [Phase 7 readiness and execution prompt](../../specs/prompts/phase_7_evaluation_readiness_and_execution.md)
+- [0.2 evaluation build playbook](../08_0.2_Evaluation_Build_Playbook.md)
+- [Phase 0.2-A contracts prompt](phase_0_2_contracts.md)
+- [Phase 0.2-B evaluation CLI prompt](phase_0_2_evaluation_cli.md)
+- [Phase 0.2-C end-to-end UI prompt](phase_0_2_pipeline_ui.md)
+- [Phase 0.2-D reporting and as-built prompt](phase_0_2_reporting_as_built.md)
 
-Real-corpus scoring remains subject to the ten readiness gates in the orchestration playbook and SPEC_05. The corpus agent instructions direct sourcing and rights review; they do not authorize benchmark execution or create gold labels.
+Real-corpus scoring remains subject to the readiness gates in SPEC_05 and the 0.2 evaluation playbook. The corpus agent instructions cover sourcing/provenance only; they do not authorize provider calls, benchmark execution, or gold labeling.

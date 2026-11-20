@@ -3,6 +3,8 @@
 **Status:** Approved study-specific clarifications, 2026-11-19
 **Authority:** SPEC_05 v1.3 and the Phase 7 readiness prompt. These decisions define the present study protocol; they do not claim that a corpus has been acquired, provider controls are available, or any evaluation gate has passed.
 
+**Historical status:** For the 0.2 build, see [`PHASE_8_0_2_BUILD_DECISIONS.md`](PHASE_8_0_2_BUILD_DECISIONS.md). Its decisions supersede D7-03 (open-rights-first/fallback gate), D7-09 (cross-model comparison exploratory), and any narrower HITL-only UI or non-run-versioned reporting language. Other Phase 7 study choices remain in force unless 0.2 explicitly amends them.
+
 ## Decision log
 
 | ID | Decision | Implementation in study documents |

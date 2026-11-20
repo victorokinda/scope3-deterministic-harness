@@ -17,7 +17,7 @@ Implement `src/ingestion/fingerprint.py`, `registry.py`, `parsers.py`, `coordina
 6. Load CSV/JSON procurement rows using an explicit versioned header map. Preserve raw values and row number. Validate ID uniqueness, finite Decimal quantity, unit string, reporting year, spend/currency when supplied, purchase/acquisition dates, and citations. Preserve accounting classification and policy evidence; do not infer Cat1/Cat2. Return row-addressable errors; never assume an absent EPD mapping.
 7. Accept captured public HTML and XLSX through safe adapters: persist retrieval time/URL/hash or workbook/sheet/cell/formula/displayed value. Never execute scripts/macros. Do not make ERP access or supplier outreach a prerequisite.
 8. Add `scope3-harness ingest document|ledger` and `scope3-harness inspect` with machine-readable result modes and meaningful exit codes. Offline tests must not fetch URLs.
-9. Create synthetic native/scanned layout test PDFs locally for parser behavior. Do not label them real EPDs. If no rights-cleared reviewed real reports exist, record that real parsing accuracy remains unvalidated.
+9. Create synthetic native/scanned layout test PDFs locally for parser behavior. Do not label them real EPDs. Use real reports only after project authorization and record provenance, access/rights status, retention, and storage controls; free-use rights are not required for evaluation. If no reviewed real reports exist, record that real parsing accuracy remains unvalidated.
 
 ## Strict Guardrails & Anti-Patterns
 - Never allow LLMs to calculate, convert units, or infer table numbers during ingestion.

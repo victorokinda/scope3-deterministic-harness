@@ -138,9 +138,9 @@ The optional Docling parser has not been runtime-exercised according to the curr
 
 | Location | What belongs there |
 |---|---|
-| `specs/` | Normative contracts, traceability, schemas, and Phase 7 study decisions. Start with [specs/README.md](specs/README.md). |
-| `specs/prompts/` | Phase implementation prompts, including Phase 7 readiness instructions. |
-| `docs/` | Project background, architecture/orchestration guides, evaluation playbook, and corpus-agent instructions. |
+| `specs/` | Normative contracts, traceability, schemas, historical Phase 7 decisions, and 0.2 build decisions. Start with [specs/README.md](specs/README.md). |
+| `specs/prompts/` | v0.1 implementation/readiness prompts. The 0.2 build prompts are linked from the build playbook. |
+| `docs/` | Project background, architecture/orchestration guides, evaluation protocol, 0.2 build playbook, and corpus-agent instructions. |
 | `src/` | Runtime code: ingestion, extraction, verification, triage, calculator, pipeline, lineage, UI, and evaluation plumbing. |
 | `tests/` | Unit, integration, property, architecture-guard tests, and labeled synthetic fixtures. |
 | `data/raw_epds/` | Local source-document area; keep raw/restricted documents out of Git unless separately approved. |
@@ -150,8 +150,8 @@ The optional Docling parser has not been runtime-exercised according to the curr
 | `data/audit_manifests/` | Manifests or review artifacts; do not place credentials or unrestricted personal/supplier data here. |
 | `data/runs/` | Local immutable pipeline runs; ignored by Git. |
 
-The repository ignores local data by default. Before using real documents, follow the [corpus acquisition instructions](docs/prompts/agent_corpus_acquisition.md) and [Phase 7 study decisions](specs/PHASE_7_EVALUATION_DECISIONS.md). Raw files, provider credentials, and unminimized ledger rows should not be committed.
+The repository ignores local data by default. Evaluation does not require free-use rights, but source provenance, access basis, project authorization, restrictions, retention, and export handling must be recorded. Keep raw files in a project-configured access-controlled local workspace outside Git; reports do not include source bytes by default. See the [corpus acquisition instructions](docs/prompts/agent_corpus_acquisition.md) and [0.2 build decisions](specs/PHASE_8_0_2_BUILD_DECISIONS.md). Provider credentials and unminimized ledger rows should not be committed.
 
 ## Evaluation: where to start
 
-Read the [step-by-step evaluation playbook](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. It explains what you can run now, how to direct a corpus-acquisition agent, how to annotate and freeze a corpus, and which implementation work must happen before real scoring. The [Phase 7 prompt](specs/prompts/phase_7_evaluation_readiness_and_execution.md) and [BUILD_PROGRESS.md](BUILD_PROGRESS.md) record the current boundaries and readiness evidence.
+Read the [evaluation protocol](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. It distinguishes current synthetic-only behavior from planned 0.2 features. The [0.2 build playbook](docs/08_0.2_Evaluation_Build_Playbook.md) defines four ordered phases and prompts for contracts, CLI iteration, the complete local UI, capstone artifacts, and final as-built documentation. The 0.2 model-tier comparison and UI are planned; the current evaluation command still does not score a real corpus. See [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for actual implementation evidence.

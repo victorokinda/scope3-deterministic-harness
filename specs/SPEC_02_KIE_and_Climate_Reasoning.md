@@ -1,6 +1,6 @@
 # SPEC_02 — KIE and Climate Reasoning
 
-**Version:** 1.2
+**Version:** 1.3 (0.2 build)
 **Status:** Contract baseline
 
 **Tier 3B master mapping:** Stage 2 and Stage 3 modules; T3B-02 and T3B-03 master specifications; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
@@ -23,7 +23,7 @@ The KIE selects a versioned skill based on document category, with shared core r
 - `construction_epd`: ISO 14025/EN 15804+A1/A2 terminology; GWP-total and sub-indicators; lifecycle modules; declared/functional units; construction product variants; density/grammage/piece mass bridges; A1–A3 aggregation rules.
 - `it_equipment_pcf`: manufacturer report vocabulary and formats; model/configuration and product-family applicability; stated PCF method, functional unit, geography, time period, scenarios, life-cycle stages, and reported GHG metric; mapping to canonical fields only where evidence supports it.
 
-Each skill package includes semantic version, content hash, applicable schema versions, rules, examples, prohibited inferences, structured judge rubric, and regression fixture IDs. Skill selection is itself a lineage event. Shared rules always apply. Skill refinement is offline, reviewed, and regression-tested; no automatic mutation. A PCF that does not fit a canonical field remains preserved as reported with `mapping_status=unmapped` or `needs_review`.
+Each skill package includes semantic version, content hash, applicable schema versions, rules, examples, prohibited inferences, structured judge rubric, and regression fixture IDs. Skill selection is itself a lineage event. Shared rules always apply. Skill refinement is offline, reviewed, and regression-tested; no automatic mutation. The 0.2 evaluation CLI supports an agent/user-controlled iteration loop on development and validation splits: the caller edits a skill, launches a new immutable run, and compares results by case and skill hash. The runner never edits skills or labels and never exposes held-out labels to iteration. A final held-out run is permitted once after the skill, model, and analysis plan are frozen. A PCF that does not fit a canonical field remains preserved as reported with `mapping_status=unmapped` or `needs_review`.
 
 ## 3. Canonical extraction data contracts
 

@@ -1,6 +1,6 @@
 # SPEC_00 — Vision, Goals, and Architecture
 
-**Version:** 1.2
+**Version:** 1.3 (0.2 build)
 **Status:** Contract baseline  
 **Related:** `SDD_METHODOLOGY.md`, SPEC_01–SPEC_05, `RESEARCH_REQUIREMENTS_TRACEABILITY.md`.
 
@@ -32,7 +32,7 @@ Make product-level Scope 3 calculations explainable from purchased quantity thro
 4. Calculate and aggregate only through deterministic, dimensionally checked Python code.
 5. Expose ambiguity, incompatibility, and missing evidence as typed exceptions and HITL tasks.
 6. Record every material decision and calculation version for replay.
-7. Evaluate construction and IT equipment separately as well as in a combined view; combine values only under explicit compatibility and inclusion rules.
+7. Evaluate construction and IT equipment separately as well as in a combined view; compare frontier/high, mid, and low model tiers through the same full pipeline; combine values only under explicit compatibility and inclusion rules.
 8. Fit a configurable workflow for sustainability, procurement, and assurance users with varied data access, capacity, and authority; measure operational benefit rather than claiming it.
 
 ### Non-goals
@@ -101,7 +101,7 @@ sequenceDiagram
 
 ## 7. System boundaries and interfaces
 
-Components: source registry/parser; ledger loader; shared KIE core; skill registry (`construction_epd`, `it_equipment_pcf`); deterministic validators and bounded judge/retry; product matcher; calculator; Streamlit review/replay UI; JSON-LD manifest/event store; and a cross-cutting evaluation harness. Components exchange versioned JSON contracts defined in SPEC_01–SPEC_05. Storage may be local for the MVP; secrets and external model credentials are never written to manifests. The evaluation harness is the dossier's seventh canonical module; it observes the six runtime stages rather than becoming a seventh production processing step.
+Components: source registry/parser; ledger loader; shared KIE core; skill registry (`construction_epd`, `it_equipment_pcf`); deterministic validators and bounded judge/retry; product matcher; calculator; Streamlit end-to-end evaluation workbench; JSON-LD manifest/event store; and a cross-cutting evaluation harness. Components exchange versioned JSON contracts defined in SPEC_01–SPEC_05. Storage may be local for the MVP; secrets and external model credentials are never written to manifests. The evaluation harness is the dossier's seventh canonical module; it observes the six runtime stages rather than becoming a seventh production processing step. Evaluation inputs, outputs, and capstone snippets are immutable and versioned to a run ID.
 
 ### 7.1 Stakeholder-derived workflow requirements and scope limits
 

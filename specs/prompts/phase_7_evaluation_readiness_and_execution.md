@@ -1,5 +1,7 @@
 # Phase 7 — Evaluation Readiness, Documentation Reconciliation, and Benchmark
 
+> **Historical baseline:** This prompt reflects the v0.1 Phase 7 protocol. The 0.2 build decisions in `PHASE_8_0_2_BUILD_DECISIONS.md` supersede conflicting rights, model-tier comparison, UI, CLI iteration, and capstone artifact requirements. Use `docs/08_0.2_Evaluation_Build_Playbook.md` for the revised build.
+
 ## Role
 
 Act as the evaluation implementation agent for the Scope 3 Deterministic Divide Harness. Work from the repository state, not from claims in old prompts. Treat the versioned contracts and current source as authoritative. Do not silently resolve conflicts in climate/accounting policy, dataset labels, or evaluation design.

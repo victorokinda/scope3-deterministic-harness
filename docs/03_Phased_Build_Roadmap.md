@@ -4,6 +4,8 @@
 **Basis:** `specs/SPEC_00_Vision_Goals_and_Architecture.md` through `SPEC_05_Evaluation_Ablation_and_Testing.md`, plus `RESEARCH_REQUIREMENTS_TRACEABILITY.md`.  
 **Implementation root:** repository root; Python 3.11+; package root `src/`; tests under `tests/`.
 
+> **Build overlay:** Phases 0–6 describe the v0.1 baseline. The evaluation expansion is planned as the four ordered 0.2 phases in [`08_0.2_Evaluation_Build_Playbook.md`](08_0.2_Evaluation_Build_Playbook.md); do not reinterpret the original Phase 6 scope as satisfying the 0.2 UI, model-tier, CLI iteration, or capstone artifact requirements.
+
 ## Delivery rules
 
 1. Complete phases in order. A later phase cannot weaken an earlier contract or replace an exception with a silent fallback.
@@ -57,7 +59,7 @@ Create the Python package, strict Pydantic v2 contracts, configuration, exceptio
 | `tests/unit/test_cli.py` | Offline CLI smoke tests. |
 | `tests/fixtures/README.md` | Distinguish synthetic fixtures from future reviewed real fixtures and define provenance requirements. |
 
-These five cases are explicitly synthetic. Add real fixtures only from reviewed, rights-cleared source documents; no real EPD/PCF gold set is present in the dossier.
+These five cases are explicitly synthetic. Add real fixtures only after project review and authorization, with provenance, access/rights status, and retention recorded; keep real source bytes out of Git unless separately approved. No real EPD/PCF gold set is present in the dossier.
 
 ### 3. Acceptance Criteria & Deterministic Verification Gate
 
@@ -209,3 +211,14 @@ Use [Phase 6 prompt](../specs/prompts/phase_6_hitl_ui_and_ablation.md).
 - Deterministic outputs replay; every human/system decision is evented; no silent selection or calculation fallback exists.
 - CI gates run offline and include pytest, ruff, mypy, and CLI smoke for each merged phase.
 - Reports distinguish project engineering controls from stakeholder testimony and external standards, and describe the dossier's small purposive sample, absent assurance/supplier cohorts, hierarchy discrepancy, and unmapped low-confidence AI-footprint finding.
+
+## 0.2 Evaluation build overlay
+
+The 0.2 work extends the accepted v0.1 baseline and is governed by [`PHASE_8_0_2_BUILD_DECISIONS.md`](../specs/PHASE_8_0_2_BUILD_DECISIONS.md), SPEC_00/01/04/05 as amended, and the [0.2 Evaluation Build Playbook](08_0.2_Evaluation_Build_Playbook.md). Execute phases in order:
+
+1. **0.2-A — Contracts and migration:** run [contract prompt](prompts/phase_0_2_contracts.md); define rights/access and retention metadata, annotations, model tiers, run/comparison artifact contracts, and held-out protection.
+2. **0.2-B — Evaluation engine and CLI:** run [evaluation CLI prompt](prompts/phase_0_2_evaluation_cli.md); implement paired full-pipeline tier runs, secondary A–D comparison, iterative skill snapshots, metrics, and immutable run storage.
+3. **0.2-C — End-to-end local UI:** run [pipeline UI prompt](prompts/phase_0_2_pipeline_ui.md); support folder/ledger intake through annotation, execution, review/calculation, metric views, and artifact access.
+4. **0.2-D — Reporting and as-built closeout:** run [reporting prompt](prompts/phase_0_2_reporting_as_built.md); generate run-specific Method/Results/Discussion drafts, verify exports, update progress/navigation, and write `docs/09_0.2_As_Built.md` from actual evidence.
+
+The overlay's acceptance commands remain to be confirmed by implementation and actual CLI help. Synthetic tests are allowed in build phases; real held-out scoring is a separate gated activity. User-approved data choices are recorded in the 0.2 decision log, not inferred from the v0.1 roadmap.

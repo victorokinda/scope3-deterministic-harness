@@ -11,6 +11,7 @@ This directory contains the selected build methodology, six normative contracts,
 7. [SPEC_05 — Evaluation, ablation, and testing](SPEC_05_Evaluation_Ablation_and_Testing.md)
 8. [Research requirement traceability](RESEARCH_REQUIREMENTS_TRACEABILITY.md)
 9. [Phase 7 evaluation decisions](PHASE_7_EVALUATION_DECISIONS.md)
+10. [0.2 evaluation build decisions](PHASE_8_0_2_BUILD_DECISIONS.md)
 
 The ordered implementation build is Phases 0–6. After those phases, use the
 [Phase 7 evaluation readiness and execution prompt](prompts/phase_7_evaluation_readiness_and_execution.md)
@@ -20,6 +21,8 @@ The separate [corpus acquisition agent instructions](../docs/prompts/agent_corpu
 describe candidate sourcing, rights review, downloads, and provenance capture.
 Phase 7 does not waive any SPEC_05
 entry criteria or imply that a real-corpus evaluation has been completed.
+
+For the 0.2 evaluation expansion, use the [0.2 evaluation build playbook](../docs/08_0.2_Evaluation_Build_Playbook.md) and its [phase prompts](../docs/prompts/README.md). The 0.2 decisions supersede the 2026-11-19 Phase 7 rights, model-comparison, UI-scope, and reporting choices where they conflict. The historical Phase 7 record remains for audit history.
 
 Performance thresholds are study targets, not demonstrated results. Refer to SPEC_00 and SPEC_05 for the research dossier's limits and required evaluation evidence.
 

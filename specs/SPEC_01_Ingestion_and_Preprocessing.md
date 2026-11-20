@@ -1,6 +1,6 @@
 # SPEC_01 — Ingestion and Preprocessing
 
-**Version:** 1.2
+**Version:** 1.3 (0.2 build)
 **Status:** Contract baseline
 
 **Tier 3B master mapping:** Stage 1 module; T3B-01 master specification; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
@@ -86,3 +86,7 @@ Ledger normalization must retain reporting year, purchase/acquisition timing, li
 ## 8. Phase 2 adapter serialization decisions
 
 The concrete local adapter, cache, header-map, coordinate, and persistence choices for this implementation are recorded in [`INGESTION_ADAPTER_DECISIONS.md`](INGESTION_ADAPTER_DECISIONS.md). Structured parser, captured HTML, workbook, and header-map wire formats are versioned under `specs/contracts/`. Those serialization choices preserve this specification's invariants: no remote fetch, no source-code execution, immutable artifacts, raw-value retention, explicit versioning, and review on uncertainty. They do not relax evidence or calculation gates.
+
+## 9. Evaluation source retention
+
+Evaluation eligibility does not depend on a document having free-use or redistribution rights. The project may process a source only through an authorized access route and must record the source/terms status, access basis, hash, and restrictions. Keep local source copies in a project-configured access-controlled workspace when needed for parsing and replay; keep that workspace outside Git. Store the retention rule and export policy with the project/run metadata. Do not bundle raw source files into reports or comparison archives by default; include content hashes and local/content-addressed references. Retain the source while its run is designated replayable, and require a configured retention period or explicit project-owner disposition before purging it. A missing source after purge must be reported as unavailable; deterministic replay from a stored validated handover may still proceed.

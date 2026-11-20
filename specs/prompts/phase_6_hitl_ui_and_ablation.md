@@ -1,5 +1,7 @@
 # Phase 6 Coding Agent Prompt — Workbench and Evaluation
 
+> **Historical baseline:** This prompt describes the v0.1 Phase 6 implementation. For the 0.2 end-to-end UI, three-tier primary comparison, agent iteration CLI, and capstone artifacts, use the four prompts linked from [`docs/08_0.2_Evaluation_Build_Playbook.md`](../../docs/08_0.2_Evaluation_Build_Playbook.md).
+
 ```markdown
 # Phase 6: HITL Auditor Workbench & Four-Tier Ablation Runner
 

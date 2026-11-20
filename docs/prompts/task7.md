@@ -1,5 +1,7 @@
 # Task 7 — Evaluation authoring guide (as-built)
 
+> **Historical authoring prompt:** Its 2026-11-19 open-rights-first fallback protocol and single-model primary comparison are superseded for 0.2 by `specs/PHASE_8_0_2_BUILD_DECISIONS.md` and `docs/08_0.2_Evaluation_Build_Playbook.md`. Keep this file as provenance for the earlier Phase 7 authoring task; do not use it as the current evaluation contract.
+
 ## Purpose and authority
 
 Produce an executable evaluation playbook for this checkout and a separately usable corpus-acquisition agent instruction. Treat `specs/SPEC_00`–`SPEC_05` and `specs/RESEARCH_REQUIREMENTS_TRACEABILITY.md` as normative; then apply phase contracts/prompts, the Architect orchestration playbook, and this guide. This guide is historical Task 7 authoring input, not a contract amendment. Do not resolve accounting, rights, dataset, or statistical-design conflicts by assumption. Record them for Architect disposition.

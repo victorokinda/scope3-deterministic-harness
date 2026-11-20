@@ -1,9 +1,9 @@
 # SPEC_05 — Evaluation, Ablation, and Testing
 
-**Version:** 1.3
+**Version:** 1.4 (0.2 build)
 **Status:** Contract baseline
 
-**Version 1.3 amendment (2026-11-19):** Adds the project-approved last-resort public-source pathway when the target 40-document study would otherwise fall short, and permits a synthetic representative ledger for the primary KIE study when authorized real ledger rows are unavailable. These are study-specific exceptions; neither establishes document reuse rights nor supports ledger-workflow claims from synthetic rows. See [`PHASE_7_EVALUATION_DECISIONS.md`](PHASE_7_EVALUATION_DECISIONS.md).
+**Version 1.4 amendment (2026-11-20):** Replaces open-rights-first sourcing with an evaluation-eligibility rule that does not require free-use rights; defines primary three-tier full-pipeline comparison, an end-to-end local workbench, an agent-led skill iteration CLI, run-versioned reporting artifacts, and 0.2 build outputs. See [`PHASE_8_0_2_BUILD_DECISIONS.md`](PHASE_8_0_2_BUILD_DECISIONS.md) and the [0.2 build playbook](../docs/08_0.2_Evaluation_Build_Playbook.md). The 2026-11-19 Phase 7 decisions remain historical and are superseded where they conflict.
 
 **Tier 3B master mapping:** Cross-Cutting evaluation module; T3B-07 master specification; see [Tier 3B contract crosswalk](RESEARCH_REQUIREMENTS_TRACEABILITY.md#tier-3b-master-specifications-mapped-to-contracts).
 
@@ -19,7 +19,7 @@ The evaluation harness is the dossier's cross-cutting seventh module, not a runt
 
 Target 30–50 verified industrial/construction EPDs and IT equipment PCFs/PERs; the Phase 7 study target is 40. Seek both construction EPDs and IT equipment PCFs/PERs, including both PCFs and PERs when suitable sources are available. The class/subtype and complexity allocation is approved after candidate discovery and frozen before final sample selection. Report actual counts by category, format, language, standard/method, scanned/native, complexity, and split; do not claim representativeness from this purposive sample.
 
-Prioritize documents with clear open-use terms. If the eligible open-rights candidate pool is insufficient to reach the approved target of 40, the project authorizes a last-resort study exception for genuine documents that are publicly accessible but whose reuse or retention terms remain unresolved. Do not bypass authentication, paywalls, access controls, or technical restrictions; exclude sources with known explicit prohibitions. Preserve the status `rights_unresolved_public_fallback`, source/terms URLs, access date, artifact hash, selection rationale, storage restrictions, and the fact that terms remain unresolved. This project decision is not a legal conclusion, does not convert public access into a license, and does not authorize redistribution. Report open-rights and unresolved-fallback cases separately. The readiness gate requires documented provenance and the approved fallback process; it must never relabel unresolved terms as rights-cleared.
+Free-use or redistribution rights are not prerequisites for evaluating a document. A project may evaluate documents supplied by the project owner or acquired through permitted access, regardless of whether the document carries an open-use license. Record the source, access route/date, artifact hash, rights/terms status (`open_use`, `permission_required`, `prohibited`, `unresolved`, `owner_supplied`, or `unknown`), and project authorization basis. Evaluation eligibility is independent of the recorded rights status; the status is metadata, not a harness inclusion gate. The project owner may designate supplied or publicly accessible documents for evaluation regardless of that status. Never bypass authentication, paywalls, access controls, or technical restrictions. This policy governs research handling in this project and makes no statement about rights beyond that scope. Keep raw documents in the project's access-controlled local workspace, outside Git. The project must set a retention rule and export policy; evaluation/report bundles contain hashes and references by default, not raw source documents. Report rights status and restrictions as study metadata, not as an inclusion gate.
 
 Pair each document with an authorized real ledger row when available. If no authorized real row is available, a representative synthetic ledger row may be paired for the primary KIE evaluation. Mark the row and case `synthetic_ledger`; do not use those cases to claim procurement matching, ledger quality, or observed end-to-end workflow performance. Keep real-ledger and synthetic-ledger results separately identifiable.
 
@@ -30,12 +30,12 @@ Each case contains:
 - declared/functional unit, conversion properties, reported indicator, value, unit, boundary/modules, scenario, geography, dates, and citations;
 - expected canonical mapping where supported, `unmapped`/abstention labels where unsupported, uncertainty reason and severity;
 - expected calculator handover, exact Decimal result or typed exception, rounding expectations, and event/lineage requirements;
-- two independent annotators for critical fields where feasible, adjudicator and resolution record; annotation guidelines and version. For the Phase 7 study, a single project-owner annotator will label all cases and complete a delayed second pass without access to model predictions. Record this single-annotator deviation; it is not independent annotation or adjudication;
+- annotation identity, guideline/version, pass history, and adjudication metadata. The current study default is project-owner annotation with a delayed second pass without model predictions; additional annotators are supported and their count/agreement/adjudication must be recorded. A self-review is not independent annotation or adjudication;
 - corpus split (`development`, `validation`, `held_out_test`) assigned by document/product family to prevent leakage.
 
 No held-out test examples, error rationales, or labels may be used to tune skills, prompts, thresholds, or model choice.
 
-For this study, field-level KIE quality is the primary outcome. Routing, calculation/replay, lineage, and timed manual document-interpretation effort are supporting outcomes and safety checks. The manual baseline covers product/variant identification, field extraction/classification, unit/boundary/citation decisions, and abstention; it excludes ledger matching and downstream workflow time.
+The primary comparison runs the full production workflow (KIE, judge/retry, review routing, deterministic calculation, and results) on the same cases using frontier/high, mid, and low model tiers. Field-level KIE quality is the primary outcome; tier-level cost, latency, safety, referral, calculation/replay, and lineage measures are reported with it. Existing A–D architecture ablations remain a separate secondary analysis. The manual baseline covers product/variant identification, field extraction/classification, unit/boundary/citation decisions, and abstention; it excludes ledger matching and downstream workflow time.
 
 ## 3. Ablation configurations
 
@@ -47,6 +47,14 @@ All configurations use the same benchmark cases and capture provider, exact mode
 - **D — Full pipeline with HITL gate:** Config C plus confidence threshold theta=0.90 and human review of low-confidence or hard-flag cases; preserve review effort and decision lineage.
 
 Use the same selected metric/boundary/category/method gold labels across configs. Report automatic-only and human-corrected results separately. Config D referral rate does not count a reviewer-approved abstention as an automatic success.
+
+## 3.1 Primary model-tier comparison
+
+Register exactly one configured model profile for each project tier: `frontier_high`, `mid`, and `low`. Tier is an explicit project classification, never inferred from provider name, model size, price, or a changing catalog. For a primary comparison, run all three tiers through the same full production workflow (Config D semantics), using identical cases, parser artifacts, skill/prompt/rubric versions, calculator, review policy, and metric definitions. Store each tier result as an immutable run and create a comparison record that names the exact run IDs. Report per-tier metrics and paired differences, document/product-family denominators, cost and latency, and model/provider limitations.
+
+The registry is configurable rather than hard-coded. Each profile records provider, exact model ID and version/digest when available, endpoint/region where relevant, observed structured-output and inference controls, token usage, price schedule/source/date/currency when available, and a project tier rationale. A project must explicitly enable external model processing before document content is sent to an external provider; show the selected routing before launch and record the authorization/configuration in the run manifest. Missing cost metadata yields `NA`, never an estimate presented as observed cost. Do not use mutable `latest` aliases or claim remote determinism from temperature/seed settings.
+
+The primary comparison uses the same full workflow for all tiers; the secondary A–D study uses one preregistered reference tier, defaulting to `frontier_high`, to isolate architecture effects. Config A remains research-only and its calculated answer is never an approved result.
 
 ## 4. Metrics and definitions
 
@@ -74,11 +82,15 @@ Measure wall-clock elapsed time from accepted input to result/queue state, with 
 
 Checklist fields per result: input hashes, parser run, source citations for every accepted value, model/prompt/skill/schema versions, judge/validation records, all selection and override events, handover hash, unit registry/calculator version, formula/conversion trace, output result, and replay status. `LCS = present_required_lineage_items / required_lineage_items`. Report per record, mean, and missing-item distribution. Target is 100% for released calculated records.
 
-### 4.7 Workflow fit, method mix, and adoption context
+### 4.7 Model cost and tier comparison
+
+Report model API cost per document and per run only when token counts and an attributable price schedule are available: `cost = input_tokens × input_price + output_tokens × output_price`, with cached/tool/image charges itemized where supplied. Record price schedule version/date/currency and whether amounts are measured or unavailable. Compare tier-level quality, critical-error/referral outcomes, cost, and stage/end-to-end latency on paired cases. Treat quality-cost tradeoffs as descriptive unless a decision rule was preregistered.
+
+### 4.8 Workflow fit, method mix, and adoption context
 
 For each pilot, record supported document/ledger types, public versus directly supplied source mix, optional ERP/other connector configuration and upkeep, user role, workflow touchpoints, supplier/preparer effort, unresolved data gaps, selected method types, and context dimensions (industry, region, business-group flexibility, procurement ownership, and cost allocation when known). Evaluate workflow fit using predeclared task completion, error, time, and reviewer feedback measures. Do not infer adoption, supplier value, lower risk, or total-cost savings from extraction metrics. Report broad-screening/hybrid workflows separately from targeted product-specific workflows.
 
-### 4.8 Anomaly scenarios
+### 4.9 Anomaly scenarios
 
 Maintain expert-curated scenarios for anomalies such as unusual supplier values, inconsistent product baselines, or unsupported scenario changes. Measure flag precision/recall and reviewer usefulness on labeled cases. A flagged anomaly is a prompt for expert investigation, not evidence of misconduct or an automated intervention trigger.
 
@@ -99,3 +111,21 @@ Candidate goals from the project baseline: field F1 >=95%; calculation drift 0%;
 Each evaluation report records date, code/schema/skill/parser/model digests, benchmark version and split, case counts, exclusions with reasons, metrics with uncertainty, failure examples with citations, manual baseline method, runtime environment, reviewer protocol, and deviations. Report negative and ambiguous cases; do not present unverified targets or the small qualitative interview corpus as performance evidence.
 
 The source dossier identifies a source-hierarchy discrepancy and a deliberately unmapped low-confidence AI-footprint group. Benchmark manifests must identify the reviewed source hierarchy/version used and preserve the AI-footprint exclusion unless newly reviewed evidence explicitly changes it. Report limitations around absent external-assurance/supplier-side perspectives and purposive small-sample qualitative findings; the dossier's zero DCR and provenance graph reachability are properties of that coding/compilation run, not evidence of prototype accuracy or stakeholder population consensus.
+
+## 8. End-to-end evaluation workbench
+
+The local Streamlit workbench covers project setup and the complete workflow: select a local folder of supported EPD/PCF/PER documents; select and validate a supported ledger file; inspect source registration, parsing, and document-to-row pairing; create/review gold annotations separately from operational HITL decisions; configure model tiers and external-processing authorization; launch/monitor evaluations; inspect extraction, validation, routing, deterministic calculations, and final results; and browse run history/artifacts. Each stage has a visible state and blocking reason. Synthetic-ledger cases remain clearly marked and cannot support observed procurement-matching or workflow claims. The app never performs hidden model calls or mutation on page rerun; external/paid processing requires an explicit launch action.
+
+Results must expose overall and tier-by-tier metrics, with breakdowns by field, document class/type, format/complexity, split, and run when denominators permit. Include quality (precision/recall/F1 and numeric/citation correctness), safety (critical false-auto-pass, referrals/abstentions), calculation (drift/replay/error), operational (stage and end-to-end latency, active review labor), model cost, and lineage completeness. Show numerator/denominator, sample counts, evidence class, and `NA`/`NOT RUN` states; do not imply unavailable metrics are zero.
+
+## 9. Agent iteration CLI
+
+The CLI must support non-interactive, machine-readable evaluation runs, run comparison, and artifact/report regeneration. An agent may edit versioned KIE skill files between development/validation runs and invoke the CLI again. Every invocation snapshots source hashes, input manifest/split, skill and prompt contents/hashes, model-tier mapping, parser/config, code/schema/rubric/calculator versions, settings actually supported, and outputs under a new immutable run ID. No prior run is overwritten. A multi-tier invocation creates a separate run for each tier plus a comparison record referencing those run IDs. Skill edits are agent/user controlled; the CLI does not silently rewrite skills or labels.
+
+Held-out labels are inaccessible to iteration commands. Use development for regression and validation for skill/model decisions; allow one final held-out scoring action after the run plan is frozen, with subsequent scoring requiring a new held-out dataset/version and explicit study amendment. Failed, blocked, or partial runs must have explicit status and must not emit success-shaped metrics. Required command families and flags are specified in the 0.2 build playbook; until implemented, they are proposed interfaces rather than current runnable commands.
+
+## 10. Run-versioned capstone artifacts
+
+Each completed run writes an immutable, versioned artifact directory keyed by run ID. It includes the run manifest, input and annotation/split references, predictions, stage events/timings, calculation/replay outputs, metric JSON/CSV, and generated report material. Each run generates separate draft Markdown snippets for the capstone Method, Results, and Discussion sections, with assertion/source references back to artifact paths and run IDs. Method text states the actual sample, annotation, splits, model/skill/parser versions, pipeline, and analysis. Results text includes computed estimates, denominators, intervals, exclusions, and failures. Discussion text identifies supported interpretations and limitations without making causal/population claims unsupported by the design. Missing data produce explicit `NOT RUN`/`NA` wording, never fabricated values.
+
+A separate comparison bundle is versioned against the exact run IDs it combines. Reports contain source hashes/references and rights-status metadata but do not embed raw source documents by default. Source copies stay in the access-controlled local workspace under the project's configured retention rule and remain addressable by content hash for replay while retained.
