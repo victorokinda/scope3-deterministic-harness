@@ -51,7 +51,7 @@ from .models.extraction import (
     SourceCitation,
 )
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
 MODELS: tuple[type[BaseModel], ...] = (
     ConversionProperty,
     LifecycleValue,

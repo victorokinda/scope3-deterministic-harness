@@ -120,7 +120,7 @@ class ReviewStore:
         self, case: ReviewCase, action: ReviewAction, *, timestamp: datetime | None = None
     ) -> ReviewCase:
         if not action.actor_id.strip() or not action.rationale.strip():
-            raise ValueError("authenticated reviewer ID and free-text rationale are required")
+            raise ValueError("local reviewer attribution ID and free-text rationale are required")
         if action.reason_code not in REASONS:
             raise ValueError("review reason must use the controlled reason enum")
         if not action.evidence_ids and not action.no_additional_evidence:

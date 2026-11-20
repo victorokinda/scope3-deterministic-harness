@@ -34,9 +34,9 @@ The calculator does not receive an LLM client and must not depend on network acc
 
 ## Current status
 
-Phases 1–6 are merged to `main` and implemented. The Phase 0 tag exists, but its commit is not in current `main` history; see [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for the phase evidence and open items.
+Phases 1–6 are merged to `main` and implemented. Phase 0.2-C/D now has a local workbench and source-free reporting code in the current working tree; phase-gate status and known limits are in [BUILD_PROGRESS.md](BUILD_PROGRESS.md) and the [draft as-built record](docs/09_0.2_As_Built.md). The Phase 0 tag exists, but its commit is not in current `main` history.
 
-You can run offline synthetic calculator, extraction, pipeline, UI, and evaluation-plumbing examples. These examples establish that interfaces and local workflow work; they do not measure extraction accuracy or real-world performance. There is no reviewed real EPD/PCF corpus, the evaluation model matrix is empty, and the evaluation command does not score real cases. The current evaluation runner lists synthetic fixtures and returns `metrics: null`.
+The workbench supports local project creation, supported document intake and parsing, CSV/JSON ledger validation and pairing, append-only gold annotation passes, tier profile setup, explicit evaluation launch, review and validated calculation, metrics, run history, verification, and source-free report downloads. Model-backed execution requires complete pinned profiles, configured credentials, and an explicit launch; no provider was contacted for this build. Synthetic tests are workflow evidence, not real performance evidence. There is no reviewed real corpus, and held-out scoring remains gated.
 
 ## Get started
 
@@ -92,7 +92,7 @@ uv run scope3-harness evaluate --offline --config D --split synthetic
 make ablation
 ```
 
-Expect fixture inventory and `metrics: null`. These commands do not run a benchmark.
+These legacy commands inspect the registered synthetic fixtures and do not run a benchmark. The local project UI is the project-scoped evaluation path in this build.
 
 ### Open the local review workbench
 
@@ -110,15 +110,11 @@ make ui
 
 The `ui` extra is required. Reviewer IDs in this local prototype provide event attribution; they are not authenticated identities or access controls.
 
+The default project directory is `~/.local/share/scope3-harness/projects/default`, outside the repository. The UI accepts an editable local directory path for document folder inventory and an editable file path for CSV/JSON ledgers; neither selector opens a native OS picker. It sees only files available to the Streamlit process. Source files are retained in the project workspace; exports omit source bytes and ledger rows by default.
+
 ## Optional provider configuration
 
-Offline commands need no credentials. `.env.example` documents optional provider variables. If you later configure a provider, copy the example to `.env`, fill only settings supported by that provider, and keep `.env` and credentials out of Git and logs:
-
-```sh
-cp .env.example .env
-```
-
-The extraction package has an OpenAI/Instructor adapter, but the bundled CLI fixtures use a mock. The A–D matrix in `src/evaluation/model_matrix.yaml` is empty, and there is no real-corpus model-run command. Do not infer that setting `.env` enables a real evaluation run. Model IDs and controls must be pinned and recorded before a future approved run.
+The workbench supports OpenAI, OpenAI-compatible endpoints, local OpenAI-compatible endpoints, and explicit mock profiles. It stores only API-key environment-variable names, never credential values. Set the referenced variables in the launching shell; do not put secrets in project files. Remote processing requires project authorization and a separate explicit launch action. Provider/model IDs have not been exercised in this build.
 
 ## Common development commands
 
@@ -154,4 +150,4 @@ The repository ignores local data by default. Evaluation does not require free-u
 
 ## Evaluation: where to start
 
-Read the [evaluation protocol](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. It distinguishes current synthetic-only behavior from planned 0.2 features. The [0.2 build playbook](docs/08_0.2_Evaluation_Build_Playbook.md) defines four ordered phases and prompts for contracts, CLI iteration, the complete local UI, capstone artifacts, and final as-built documentation. The 0.2 model-tier comparison and UI are planned; the current evaluation command still does not score a real corpus. See [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for actual implementation evidence.
+Read the [evaluation protocol](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. The [0.2 build playbook](docs/08_0.2_Evaluation_Build_Playbook.md) documents implementation and gates; the [as-built draft](docs/09_0.2_As_Built.md) records actual behavior and remaining blockers. Reports and comparisons are generated only from saved artifacts. Metrics without suitable gold or calculation evidence remain `NA` or `NOT RUN`.

@@ -119,13 +119,16 @@ class EvaluationProject(StrictModel):
     external_processing: ExternalProcessingAuthorization
     source_rights: tuple[SourceRightsRecord, ...] = ()
     primary_tiers: tuple[str, ...] = ("frontier_high", "mid", "low")
-    ablation_reference_tier: str = "frontier_high"
+    ablation_reference_tier: str | None = None
 
     @model_validator(mode="after")
     def tier_plan(self) -> EvaluationProject:
         if set(self.primary_tiers) != {"frontier_high", "mid", "low"}:
             raise ValueError("primary comparison must explicitly configure all three named tiers")
-        if self.ablation_reference_tier not in self.primary_tiers:
+        if (
+            self.ablation_reference_tier is not None
+            and self.ablation_reference_tier not in self.primary_tiers
+        ):
             raise ValueError("A-D reference tier must be one preregistered primary tier")
         return self
 

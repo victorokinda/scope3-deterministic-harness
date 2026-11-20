@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.2.0:ComparisonManifest",
+  "$id": "urn:scope3:contracts:1.3.0:ComparisonManifest",
   "additionalProperties": false,
   "properties": {
     "comparison_id": {
@@ -54,5 +54,5 @@
   ],
   "title": "ComparisonManifest",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.3.0"
 }

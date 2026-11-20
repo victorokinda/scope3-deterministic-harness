@@ -36,16 +36,19 @@ class InstructorOpenAIClient:
     """Optional remote structured-output adapter; credentials never enter result metadata."""
 
     def __init__(self, config: ModelConfig) -> None:
-        if config.provider != "openai":
+        if config.provider not in {"openai", "openai-compatible", "local"}:
             raise ValueError(f"unsupported extraction provider: {config.provider}")
-        if config.api_key is None:
-            raise ValueError("OpenAI extraction requires an API key")
+        if config.provider in {"openai", "openai-compatible"} and config.api_key is None:
+            raise ValueError("remote OpenAI-compatible extraction requires an API key")
+        if config.provider == "local" and not config.endpoint:
+            raise ValueError("local OpenAI-compatible extraction requires an endpoint URL")
         try:
             import instructor
             from openai import OpenAI
         except ImportError as exc:
             raise RuntimeError("install the extraction extra to use the OpenAI provider") from exc
-        raw = OpenAI(api_key=config.api_key.get_secret_value(), base_url=config.endpoint)
+        api_key = config.api_key.get_secret_value() if config.api_key else "local-endpoint-no-key"
+        raw = OpenAI(api_key=api_key, base_url=config.endpoint)
         self.client = instructor.from_openai(raw)
         self.config = config
 

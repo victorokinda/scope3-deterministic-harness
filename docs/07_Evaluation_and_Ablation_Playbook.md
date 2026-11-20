@@ -1,15 +1,15 @@
 # Evaluation and Ablation Playbook
 
 **Protocol version:** 0.2
-**Authority:** `specs/SPEC_05_Evaluation_Ablation_and_Testing.md` v1.4; `specs/PHASE_8_0_2_BUILD_DECISIONS.md`
+**Authority:** `specs/SPEC_05_Evaluation_Ablation_and_Testing.md` v1.6; `specs/PHASE_8_0_2_BUILD_DECISIONS.md`
 **Build instructions:** [`08_0.2_Evaluation_Build_Playbook.md`](08_0.2_Evaluation_Build_Playbook.md)
-**Current status:** Real-corpus scoring is not implemented or run. Existing Phase 6 evaluation accepts synthetic fixtures only, has no configured model matrix, and produces `metrics: null`.
+**Current status:** See the [Phase 0.2 as-built draft](09_0.2_As_Built.md). Real-corpus scoring has not been run; no provider was contacted during the workbench build.
 
 ## 1. Purpose and comparison design
 
-This playbook governs evaluation after the 0.2 implementation is accepted. It does not claim that its planned CLI, UI, data, or reports are already available. The current source supports only offline synthetic inventory/smoke behavior; use current CLI help and the final 0.2 as-built document to confirm executable commands.
+This playbook defines evaluation protocol, not evidence of a completed study. A local project workbench and saved-run reporting are available in the current working tree; consult [current CLI help](08_0.2_Evaluation_Build_Playbook.md#5-current-cli-and-ui-interface) and the [0.2 as-built draft](09_0.2_As_Built.md) for executable behavior and limits. Real-corpus scoring has not been run.
 
-The **primary comparison** runs the same full production pipeline on the same cases with three explicitly configured model profiles: `frontier_high`, `mid`, and `low`. Full pipeline means KIE, judge/retry, review routing, deterministic calculation, and result/lineage capture. The comparison is paired by case and reports quality, safety, cost, and latency. The existing **A–D architecture ablation** remains secondary and uses one preregistered reference tier, frontier/high by default. Config A is research-only and never produces a production-approved calculation.
+The **primary comparison** runs the same production extraction/validation path on the same selected cases with three explicitly configured model profiles: `frontier_high`, `mid`, and `low`. The comparison is paired only when its saved run inputs are compatible; the current runner stores child metrics and compatibility status but does not calculate paired differences. The **A–D architecture ablation** remains secondary and requires one explicitly selected reference tier; there is no default tier. Config A remains research-only.
 
 The primary KIE endpoint and supporting safety/operational measures are defined in SPEC_05. The target remains 40 purposively selected construction EPDs and IT equipment PCFs/PERs; report actual composition and do not force category quotas or claim representativeness. Real and synthetic evidence, real and synthetic ledger pairings, automatic and human-corrected outputs, and primary and secondary comparisons remain separate.
 
@@ -41,25 +41,24 @@ Before any document content is sent to an external provider, the project owner e
 
 For the primary tier comparison, run all three profiles through identical pipeline stages, case IDs, parser artifacts, skill/prompt/rubric versions, thresholds, calculator, and analysis plan. Model outputs and retries are isolated per run/tier. Reuse parsing only when source and parser/configuration hashes match. A batch produces a distinct immutable run ID per tier plus a comparison record listing those IDs.
 
-For secondary A–D ablations, freeze one reference tier before execution. A is unconstrained end-to-end LLM research baseline only; B is single-pass KIE plus deterministic math; C adds judge/retry; D adds the 0.90 engineering routing threshold and review. Report automatic-only and human-corrected results separately. Reviewer-approved abstention is not automatic success. Do not combine tier effects with architecture effects in one comparison.
+For secondary A–D ablations, explicitly select and preregister one reference tier before execution; there is no default tier. A is unconstrained end-to-end LLM research baseline only; B is single-pass KIE plus deterministic math; C adds judge/retry; D adds the 0.90 engineering routing threshold and review. The current retry action is manual and explicit, capped at three total attempts, and held-out retries are disabled. Report automatic-only and human-corrected results separately. Reviewer-approved abstention is not automatic success. Do not combine tier effects with architecture effects in one comparison.
 
 ### 4.1 Agent-led skill iteration
 
 The agent may edit KIE skill files between development/validation runs. It invokes a new run, reviews saved metrics/errors, edits a skill, then reruns. The CLI snapshots the skill and prompt content/hash for every run; it does not edit skills or labels. Each iteration creates a new run ID. Compare runs by exact case set and identify changed skill/prompt/model/config hashes. Do not tune with held-out data. The CLI must return structured status and artifact paths and preserve partial/failed runs as failures, not zero-filled scores.
 
-### 4.2 Current implementation versus planned interface
+### 4.2 Current implementation interface
 
-At the current Phase 6 baseline, available syntax includes:
+The current CLI includes the saved-run report, verification, and comparison commands:
 
 ```sh
-scope3-harness evaluate --offline --config D --split synthetic
+scope3-harness evaluate report RUN_ID --project PATH
+scope3-harness evaluate verify RUN_ID --project PATH
+scope3-harness evaluate compare RUN_ID... --project PATH
 scope3-harness ui-smoke
-scope3-harness run --offline --case clean-a1-a3 --run-id <new-id> --output <manifest-path>
-scope3-harness verify <manifest-path>
-scope3-harness replay <run-id>
 ```
 
-These commands do not execute a real corpus or score model performance. The planned 0.2 command family is documented in the [build playbook](08_0.2_Evaluation_Build_Playbook.md) and becomes authoritative only after it appears in actual CLI help and the 0.2 as-built record. Do not present planned flags as runnable commands.
+Project evaluation launch and local workflow are performed through the Streamlit UI; the CLI does not yet have project `run` or `list` commands. The legacy `evaluate --offline --config A|B|C|D --split synthetic` command reports synthetic fixture inventory and does not score model performance. See the [0.2 as-built draft](09_0.2_As_Built.md) for limits and gates.
 
 ## 5. Run artifacts and capstone snippets
 

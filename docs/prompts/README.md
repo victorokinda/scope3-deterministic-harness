@@ -13,5 +13,6 @@ These files preserve authoring prompts and task-specific agent instructions. The
 - [Phase 0.2-B evaluation CLI prompt](phase_0_2_evaluation_cli.md)
 - [Phase 0.2-C end-to-end UI prompt](phase_0_2_pipeline_ui.md)
 - [Phase 0.2-D reporting and as-built prompt](phase_0_2_reporting_as_built.md)
+- [Current 0.2 as-built draft](../09_0.2_As_Built.md)
 
 Real-corpus scoring remains subject to the readiness gates in SPEC_05 and the 0.2 evaluation playbook. The corpus agent instructions cover sourcing/provenance only; they do not authorize provider calls, benchmark execution, or gold labeling.
