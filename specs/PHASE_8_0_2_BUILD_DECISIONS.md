@@ -24,4 +24,6 @@
 
 These decisions supersede conflicting rights, model-comparison, UI-scope, and reporting statements in `PHASE_7_EVALUATION_DECISIONS.md`, `SPEC_05` v1.3, and earlier evaluation prompts for the 0.2 build. Earlier records remain in history and are not silently rewritten as if the old decision had not existed.
 
+**Implementation supersession (2026-11-20):** B02-05's historical `frontier_high` default is superseded by the no-hidden-default guardrail: the project reference tier is nullable until an ablation launch, and the user must explicitly choose the reference tier. SPEC_05 v1.6 advances the shared schema bundle to 1.3.0. This implementation note does not alter the historical decision table.
+
 This is a documentation/build authorization, not authorization to acquire real data, send documents to a model provider, or run a real benchmark. The 0.2 phases must first implement the contracts and local synthetic verification path. Real evaluation remains subject to the updated readiness gates and explicit per-project processing configuration.

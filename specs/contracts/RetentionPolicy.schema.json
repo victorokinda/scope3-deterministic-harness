@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.2.0:RetentionPolicy",
+  "$id": "urn:scope3:contracts:1.3.0:RetentionPolicy",
   "additionalProperties": false,
   "properties": {
     "access_control_description": {
@@ -50,5 +50,5 @@
   ],
   "title": "RetentionPolicy",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.3.0"
 }

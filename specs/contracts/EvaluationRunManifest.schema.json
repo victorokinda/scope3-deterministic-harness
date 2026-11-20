@@ -552,7 +552,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:scope3:contracts:1.2.0:EvaluationRunManifest",
+  "$id": "urn:scope3:contracts:1.3.0:EvaluationRunManifest",
   "additionalProperties": false,
   "properties": {
     "analysis_plan_sha256": {
@@ -746,5 +746,5 @@
   ],
   "title": "EvaluationRunManifest",
   "type": "object",
-  "x-schema-version": "1.2.0"
+  "x-schema-version": "1.3.0"
 }

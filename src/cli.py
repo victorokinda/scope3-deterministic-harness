@@ -52,13 +52,16 @@ MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 @evaluation_app.callback(invoke_without_command=True)
 def evaluate_command(
     ctx: typer.Context,
-    config: str = typer.Option(..., "--config", help="A, B, C, or D"),
+    config: str | None = typer.Option(None, "--config", help="A, B, C, or D"),
     offline: bool = typer.Option(False, "--offline"),
     split: str = typer.Option("synthetic", "--split"),
 ) -> None:
     """Evaluate an explicitly selected ablation on a registered dataset split."""
     if ctx.invoked_subcommand is not None:
         return
+    if config is None:
+        typer.echo("--config is required for the synthetic evaluation command", err=True)
+        raise typer.Exit(code=2)
     if not offline:
         typer.echo("evaluation requires --offline; remote calls are disabled", err=True)
         raise typer.Exit(code=2)
@@ -71,6 +74,85 @@ def evaluate_command(
         typer.echo(f"evaluation refused: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(json.dumps(result, sort_keys=True))
+
+
+@evaluation_app.command("report")
+def evaluation_report(
+    run_id: str,
+    project: Annotated[Path, typer.Option("--project", exists=True, file_okay=False)],
+) -> None:
+    """Regenerate a source-free report from an immutable saved run."""
+    from .evaluation.reporting import generate_run_reports
+
+    run_dir = project / "runs" / run_id
+    if not (run_dir / "run_manifest.json").is_file():
+        typer.echo(f"saved run not found: {run_id}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        paths = generate_run_reports(run_dir)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        typer.echo(f"report generation failed: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(
+        json.dumps(
+            {"run_id": run_id, "artifacts": {k: str(v) for k, v in paths.items()}}, sort_keys=True
+        )
+    )
+
+
+@evaluation_app.command("verify")
+def evaluation_verify(
+    run_id: str,
+    project: Annotated[Path, typer.Option("--project", exists=True, file_okay=False)],
+) -> None:
+    """Verify saved run artifact references and local source replay availability."""
+    from .evaluation.reporting import verify_run_artifacts
+
+    run_dir = project / "runs" / run_id
+    if not (run_dir / "run_manifest.json").is_file():
+        typer.echo(f"saved run not found: {run_id}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        typer.echo(json.dumps(verify_run_artifacts(run_dir), sort_keys=True))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        typer.echo(f"verification failed: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+
+@evaluation_app.command("compare")
+def evaluation_compare(
+    run_ids: Annotated[list[str], typer.Argument()],
+    project: Annotated[Path, typer.Option("--project", exists=True, file_okay=False)],
+) -> None:
+    """Create an immutable comparison manifest for exact saved run IDs."""
+    from uuid import uuid4
+
+    from .evaluation.reporting import generate_comparison
+
+    if not run_ids:
+        typer.echo("at least one run ID is required", err=True)
+        raise typer.Exit(code=2)
+    run_dirs = [project / "runs" / run_id for run_id in run_ids]
+    missing = [
+        run_id
+        for run_id, path in zip(run_ids, run_dirs, strict=True)
+        if not (path / "run_manifest.json").is_file()
+    ]
+    if missing:
+        typer.echo(f"saved runs not found: {', '.join(missing)}", err=True)
+        raise typer.Exit(code=2)
+    comparison_id = str(uuid4())
+    try:
+        paths = generate_comparison(project / "comparisons" / comparison_id, run_dirs)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        typer.echo(f"comparison failed: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(
+        json.dumps(
+            {"comparison_id": comparison_id, "artifacts": {k: str(v) for k, v in paths.items()}},
+            sort_keys=True,
+        )
+    )
 
 
 @app.command("ui-smoke")

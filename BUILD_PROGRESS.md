@@ -24,6 +24,33 @@ The phase tags above are those found in Git. The orchestration mapping now ident
 
 ## Phase decision and evidence log
 
+### Phase 0.2-C — local project workbench (working tree)
+
+- **Date:** 2026-11-20. Extended `src/ui/app.py` with local project setup, input inventory/parse, ledger validation/pairing, append-only full-contract annotation passes, tier profiles, family split drafting/freezing, explicit launch, operational review and validated calculation, results, verification, and source-free downloads. Workspace operations and run execution are in `src/ui/workspace.py` and `src/evaluation/project_runner.py`.
+- **Actual selectors:** editable local directory path with a recursive file inventory and editable local CSV/JSON file path. These are text/path selectors, not native OS pickers. Supported document types are PDF, HTML/HTM, and XLSX; ledger types are CSV and JSON. Unsupported folder entries remain visible. Access is limited to paths visible to the Streamlit process.
+- **Safety behavior:** project root defaults outside Git at `~/.local/share/scope3-harness/projects/default`; explicit per-action buttons gate ingestion, annotation, run, retry, review, and calculation. Credentials are environment-variable references only. Remote/local non-loopback processing is shown and requires project authorization. Held-out labels are hidden from annotation iteration and final scoring is one-way. Local IDs are attribution, not authentication. Exports omit raw sources and ledger rows.
+- **Evidence boundary:** no real source or ledger data was loaded and no provider was contacted. The synthetic PDF and ledger fixtures were used only by tests. Real model execution, the optional Docling path, population metrics, full citation/numeric adjudication, calculation/replay metrics from an evaluation run, and independent inter-annotator agreement remain unverified or `NA`/`NOT RUN`.
+- **Gate evidence (2026-11-20):** final focused tests are listed below. Coverage includes folder inventory and unsupported files, project creation outside Git, blocked three-tier AppTest launch and rerender without new runs, synthetic PDF/CSV intake, append-only annotation passes, owner-disposition purge preserving labels, and `NA` reporting paths.
+
+### Phase 0.2-D — reproducible reporting and closeout (working tree)
+
+- **Implementation:** added source-free per-run report and Method/Results/Discussion generation, versioned writes that preserve edited files, exact-run comparison bundles, source hash verification, and `evaluate report|verify|compare` CLI commands. Report/verify `--help` and compare help were inspected; reports regenerate only from saved run artifacts.
+- **Retry decision:** primary/C/D retries are manual actions, limited to saved failed cases, pinned to the parent tier/profile/mode/split/skills, and capped at three attempts total. Held-out retry is blocked. A retry writes a new immutable run.
+- **Gate status:** see the final command results below. Synthetic report regeneration/comparison/verification and CLI help passed. `docs/09_0.2_As_Built.md` remains a draft because earlier Phase 0.2-A/B evidence, Config A adapter decision, and provider/model execution evidence are not established in the current run.
+
+### Phase 0.2-C/D final verification (2026-11-20)
+
+- `.venv/bin/pytest tests/integration/test_ui_workflow.py tests/integration/test_evaluation_run.py -q` — **8 passed**.
+- `.venv/bin/pytest tests/unit/test_evaluation_report.py tests/integration/test_capstone_artifacts.py tests/integration/test_evaluation_cli.py -q` — **6 passed**.
+- `.venv/bin/pytest tests/unit/test_evaluation_contracts.py -q` — **5 passed**.
+- `.venv/bin/scope3-harness ui-smoke` — **passed** (Streamlit AppTest headless launch).
+- `.venv/bin/scope3-harness contracts validate` — **38 schemas validated**.
+- `.venv/bin/ruff check src tests` — **passed**.
+- `.venv/bin/mypy src` — **passed**, 68 source files; mypy emitted the configured unused NumPy override note.
+- Synthetic saved-run regeneration check — **passed**: repeated report generation was byte-identical, comparison pinned exact child IDs, and source replay was `not_applicable` because no source inputs were included.
+- `.venv/bin/scope3-harness evaluate --help`, `evaluate report --help`, `evaluate verify --help`, and `evaluate compare --help` — **passed**. No provider call or real source/ledger load occurred.
+- `docs/09_0.2_As_Built.md` remains **DRAFT**. This is not full 0.2 completion: earlier 0.2-A/0.2-B phase gate evidence is absent, the Config A research adapter remains blocked, and provider-backed behavior has not been exercised.
+
 ### Phase 0 — Foundation
 
 - **Date / reference:** 2026-11-17; commit `9f1b8ce7d91b198914cef34652996f12c706d447`, tagged `v0.1-phase0` on `build/phase-0-foundation`.

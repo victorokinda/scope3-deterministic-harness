@@ -48,7 +48,7 @@ def test_project_requires_safe_retention_and_explicit_three_tier_plan() -> None:
         ),
         external_processing=ExternalProcessingAuthorization(enabled=False),
     )
-    assert project.ablation_reference_tier == "frontier_high"
+    assert project.ablation_reference_tier is None
     with pytest.raises(ValidationError):
         EvaluationProject(
             project_id="p2",
