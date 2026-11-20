@@ -1,0 +1,67 @@
+{
+  "$id": "urn:scope3:contracts:1.2.0:EvaluationError",
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "title": "Code",
+      "type": "string"
+    },
+    "details_reference": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Details Reference"
+    },
+    "details_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Details Sha256"
+    },
+    "error_id": {
+      "minLength": 1,
+      "title": "Error Id",
+      "type": "string"
+    },
+    "message": {
+      "title": "Message",
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "retryable": {
+      "title": "Retryable",
+      "type": "boolean"
+    },
+    "stage_id": {
+      "title": "Stage Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "error_id",
+    "code",
+    "message",
+    "stage_id",
+    "retryable",
+    "occurred_at"
+  ],
+  "title": "EvaluationError",
+  "type": "object",
+  "x-schema-version": "1.2.0"
+}

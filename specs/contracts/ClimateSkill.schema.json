@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.1.0:ClimateSkill",
+  "$id": "urn:scope3:contracts:1.2.0:ClimateSkill",
   "additionalProperties": false,
   "properties": {
     "abstentions": {
@@ -127,5 +127,5 @@
   ],
   "title": "ClimateSkill",
   "type": "object",
-  "x-schema-version": "1.1.0"
+  "x-schema-version": "1.2.0"
 }

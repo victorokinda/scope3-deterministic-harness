@@ -1,0 +1,54 @@
+{
+  "$id": "urn:scope3:contracts:1.2.0:ExternalProcessingAuthorization",
+  "additionalProperties": false,
+  "properties": {
+    "authorized_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Authorized At"
+    },
+    "authorized_by": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Authorized By"
+    },
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "scope": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Scope"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "title": "ExternalProcessingAuthorization",
+  "type": "object",
+  "x-schema-version": "1.2.0"
+}

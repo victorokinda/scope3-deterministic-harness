@@ -1,0 +1,270 @@
+{
+  "$defs": {
+    "AccessBasis": {
+      "enum": [
+        "owner_provided",
+        "publicly_accessible",
+        "licensed",
+        "contractual",
+        "other_authorized"
+      ],
+      "title": "AccessBasis",
+      "type": "string"
+    },
+    "ExternalProcessingAuthorization": {
+      "additionalProperties": false,
+      "properties": {
+        "authorized_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Authorized At"
+        },
+        "authorized_by": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Authorized By"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "title": "ExternalProcessingAuthorization",
+      "type": "object"
+    },
+    "RetentionPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "access_control_description": {
+          "title": "Access Control Description",
+          "type": "string"
+        },
+        "export_source_bytes_by_default": {
+          "default": false,
+          "title": "Export Source Bytes By Default",
+          "type": "boolean"
+        },
+        "outside_git": {
+          "title": "Outside Git",
+          "type": "boolean"
+        },
+        "owner_disposition_required_before_purge": {
+          "title": "Owner Disposition Required Before Purge",
+          "type": "boolean"
+        },
+        "retain_while_replayable": {
+          "title": "Retain While Replayable",
+          "type": "boolean"
+        },
+        "retention_days": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retention Days"
+        },
+        "workspace_uri": {
+          "title": "Workspace Uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_uri",
+        "outside_git",
+        "access_control_description",
+        "retain_while_replayable",
+        "owner_disposition_required_before_purge"
+      ],
+      "title": "RetentionPolicy",
+      "type": "object"
+    },
+    "RightsStatus": {
+      "enum": [
+        "open",
+        "restricted",
+        "unresolved",
+        "unknown",
+        "not_applicable"
+      ],
+      "title": "RightsStatus",
+      "type": "string"
+    },
+    "SourceRightsRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "access_basis": {
+          "$ref": "#/$defs/AccessBasis"
+        },
+        "evaluation_eligible": {
+          "title": "Evaluation Eligible",
+          "type": "boolean"
+        },
+        "project_authorization_id": {
+          "minLength": 1,
+          "title": "Project Authorization Id",
+          "type": "string"
+        },
+        "restrictions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Restrictions",
+          "type": "array"
+        },
+        "rights_status": {
+          "$ref": "#/$defs/RightsStatus"
+        },
+        "source_id": {
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_reference": {
+          "title": "Source Reference",
+          "type": "string"
+        },
+        "source_sha256": {
+          "title": "Source Sha256",
+          "type": "string"
+        },
+        "terms_reference": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Terms Reference"
+        },
+        "terms_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Terms Sha256"
+        }
+      },
+      "required": [
+        "source_id",
+        "source_sha256",
+        "rights_status",
+        "access_basis",
+        "source_reference",
+        "project_authorization_id",
+        "evaluation_eligible"
+      ],
+      "title": "SourceRightsRecord",
+      "type": "object"
+    }
+  },
+  "$id": "urn:scope3:contracts:1.2.0:EvaluationProject",
+  "additionalProperties": false,
+  "properties": {
+    "ablation_reference_tier": {
+      "default": "frontier_high",
+      "title": "Ablation Reference Tier",
+      "type": "string"
+    },
+    "contract_version": {
+      "default": "0.2.0",
+      "title": "Contract Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "external_processing": {
+      "$ref": "#/$defs/ExternalProcessingAuthorization"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "primary_tiers": {
+      "default": [
+        "frontier_high",
+        "mid",
+        "low"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "title": "Primary Tiers",
+      "type": "array"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "retention_policy": {
+      "$ref": "#/$defs/RetentionPolicy"
+    },
+    "source_rights": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SourceRightsRecord"
+      },
+      "title": "Source Rights",
+      "type": "array"
+    }
+  },
+  "required": [
+    "project_id",
+    "name",
+    "created_at",
+    "retention_policy",
+    "external_processing"
+  ],
+  "title": "EvaluationProject",
+  "type": "object",
+  "x-schema-version": "1.2.0"
+}

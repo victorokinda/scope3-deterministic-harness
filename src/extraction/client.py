@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 from uuid import NAMESPACE_URL, uuid5
 
 from ..ingestion.parsers import ParsedDocument
@@ -41,8 +41,8 @@ class InstructorOpenAIClient:
         if config.api_key is None:
             raise ValueError("OpenAI extraction requires an API key")
         try:
-            import instructor  # type: ignore[import-not-found]
-            from openai import OpenAI  # type: ignore[import-not-found]
+            import instructor
+            from openai import OpenAI
         except ImportError as exc:
             raise RuntimeError("install the extraction extra to use the OpenAI provider") from exc
         raw = OpenAI(api_key=config.api_key.get_secret_value(), base_url=config.endpoint)
@@ -60,7 +60,7 @@ class InstructorOpenAIClient:
                 {"role": "user", "content": json.dumps(request, sort_keys=True)},
             ],
         )
-        return cast(dict[str, Any], response.model_dump(mode="json"))
+        return response.model_dump(mode="json")
 
 
 def extract(

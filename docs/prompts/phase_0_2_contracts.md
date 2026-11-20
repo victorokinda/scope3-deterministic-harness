@@ -15,6 +15,7 @@ Read `specs/PHASE_8_0_2_BUILD_DECISIONS.md`, SPEC_00, SPEC_01, SPEC_02, SPEC_04,
 6. Define split permissions and held-out one-time final scoring state. Iteration APIs cannot retrieve held-out labels. Secondary A–D config retains a single preregistered reference tier.
 7. Add migration notes for historical manifests and `SPEC_05` v1.3 decisions. Do not rewrite old runs or assert that earlier rights gates were never in force.
 8. Update traceability, schema index, phase prompts, and build decision records as needed.
+9. Record migration behavior in `specs/EVALUATION_CONTRACT_MIGRATION.md`; preserve historical run bytes and report each generated schema digest in the closeout.
 
 ## Guardrails
 - Do not weaken source evidence, calculation, accounting, or deterministic-divide contracts.

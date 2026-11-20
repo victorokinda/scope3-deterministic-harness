@@ -772,7 +772,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:scope3:contracts:1.1.0:EPDExtractionResult",
+  "$id": "urn:scope3:contracts:1.2.0:EPDExtractionResult",
   "additionalProperties": false,
   "description": "Phase 3 extraction contract. Distinct from the SPEC_03 calculation handover.",
   "properties": {
@@ -1027,5 +1027,5 @@
   ],
   "title": "EPDExtractionResult",
   "type": "object",
-  "x-schema-version": "1.1.0"
+  "x-schema-version": "1.2.0"
 }
