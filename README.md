@@ -34,7 +34,7 @@ The calculator does not receive an LLM client and must not depend on network acc
 
 ## Current status
 
-Phases 1–6 are implemented; see [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for gate evidence and history caveats. Phase 0.2-A is merged to `main`. The 0.2-B branch/tag exists but is not merged: current `main` contains the local evaluation runner and reporting workflow, but project evaluation launch is available through the UI and the CLI does not provide project `evaluate run` or `list` commands. The 0.2-C workbench and D reporting features are committed in current `main` history (PR #13; implementation commit `8de5f17`); their synthetic verification is recorded in `BUILD_PROGRESS.md`. The [as-built record](docs/09_0.2_As_Built.md) remains a draft pending complete phase gate evidence. The Phase 0 tag exists, but its commit is not in current `main` history.
+Phases 1–6 are implemented; see [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for gate evidence and history caveats. Phase 0.2-A is merged to `main`. The 0.2-B branch/tag exists separately; current `main` now exposes project `evaluate run` and `list` through the C project runner. B still has material open requirements, so the [as-built record](docs/09_0.2_As_Built.md) remains DRAFT. The 0.2-C workbench and D reporting features are committed in current `main` history (PR #13; implementation commit `8de5f17`). The Phase 0 tag exists, but its commit is not in current `main` history.
 
 The workbench supports local project creation, supported document intake and parsing, CSV/JSON ledger validation and pairing, append-only gold annotation passes, tier profile setup, explicit evaluation launch, review and validated calculation, metrics, run history, verification, and source-free report downloads. Model-backed execution requires complete pinned profiles, configured credentials, and an explicit launch; no provider was contacted for this build. Synthetic tests are workflow evidence, not real performance evidence. There is no reviewed real corpus, and held-out scoring remains gated.
 
@@ -92,7 +92,15 @@ uv run scope3-harness evaluate --offline --config D --split synthetic
 make ablation
 ```
 
-These legacy commands inspect the registered synthetic fixtures and do not run a benchmark. The local project UI is the project-scoped evaluation path in this build.
+These legacy commands inspect the registered synthetic fixtures and do not run a benchmark. For project-scoped evaluation, use the CLI or UI:
+
+```sh
+uv run scope3-harness evaluate run --project PATH --split development \
+  --tier frontier_high --tier mid --tier low --skill construction_epd
+uv run scope3-harness evaluate list --project PATH
+```
+
+The CLI uses the same runner as the UI. Caller-supplied skill snapshots and a frozen project-specific analysis plan remain open requirements; see the [A–D traceability checklist](docs/10_0.2_Requirement_Traceability.md).
 
 ### Open the local review workbench
 
@@ -110,7 +118,7 @@ make ui
 
 The `ui` extra is required. Reviewer IDs in this local prototype provide event attribution; they are not authenticated identities or access controls.
 
-The default project directory is `~/.local/share/scope3-harness/projects/default`, outside the repository. The UI accepts an editable local directory path for document folder inventory and an editable file path for CSV/JSON ledgers; neither selector opens a native OS picker. It sees only files available to the Streamlit process. Source files are retained in the project workspace; exports omit source bytes and ledger rows by default.
+The default project directory is `~/.local/share/scope3-harness/projects/default`, outside the repository. The UI accepts an editable local directory path for document folder inventory and an editable file path for CSV/JSON ledgers; neither selector opens a native OS picker. It sees only files available to the Streamlit process. Source files are retained in the project workspace; exports omit source bytes and ledger rows by default. Complexity classes are project-configured after discovery, versioned, and locked when the family split is frozen.
 
 ## Optional provider configuration
 
@@ -150,4 +158,4 @@ The repository ignores local data by default. Evaluation does not require free-u
 
 ## Evaluation: where to start
 
-Read the [evaluation protocol](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. The [0.2 build playbook](docs/08_0.2_Evaluation_Build_Playbook.md) documents implementation and gates; the [as-built draft](docs/09_0.2_As_Built.md) records actual behavior and remaining blockers. Reports and comparisons are generated only from saved artifacts. Metrics without suitable gold or calculation evidence remain `NA` or `NOT RUN`.
+Read the [evaluation protocol](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. The [0.2 build playbook](docs/08_0.2_Evaluation_Build_Playbook.md) documents implementation and gates; the [as-built draft](docs/09_0.2_As_Built.md) and [A–D traceability checklist](docs/10_0.2_Requirement_Traceability.md) record actual behavior and remaining blockers. Reports and comparisons are generated only from saved artifacts. Metrics without suitable gold or calculation evidence remain `NA` or `NOT RUN`.

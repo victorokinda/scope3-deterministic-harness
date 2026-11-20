@@ -124,6 +124,8 @@ def create_project(root: Path, name: str, *, retention_days: int | None = None) 
         "source_dispositions": [],
         "primary_tiers": ["frontier_high", "mid", "low"],
         "ablation_reference_tier": None,
+        "complexity_taxonomy_version": None,
+        "complexity_classes": [],
         "tiers": {},
         "annotators": {"owner_id": "", "additional_ids": []},
         "annotation_delay_days": None,
@@ -147,6 +149,8 @@ def create_project(root: Path, name: str, *, retention_days: int | None = None) 
         "source_rights": [],
         "primary_tiers": project["primary_tiers"],
         "ablation_reference_tier": project["ablation_reference_tier"],
+        "complexity_taxonomy_version": project.get("complexity_taxonomy_version"),
+        "complexity_classes": project.get("complexity_classes", []),
     }
     _atomic_json(config_path, project)
     append_event(root, "project_created", {"project_id": project["project_id"]})
@@ -175,6 +179,14 @@ def load_project(root: Path) -> dict[str, Any]:
 def save_project(
     root: Path, project: dict[str, Any], *, event_type: str, summary: dict[str, Any]
 ) -> None:
+    config_path = root / "project.json"
+    if config_path.is_file():
+        prior = json.loads(config_path.read_text(encoding="utf-8"))
+        if prior.get("split_frozen") and any(
+            prior.get(key) != project.get(key)
+            for key in ("complexity_taxonomy_version", "complexity_classes")
+        ):
+            raise ValueError("frozen split locks the project complexity taxonomy")
     project["evaluation_contract"] = {
         "contract_version": project["contract_version"],
         "project_id": project["project_id"],
@@ -189,6 +201,16 @@ def save_project(
     from ..models.evaluation import EvaluationProject
 
     EvaluationProject.model_validate(project["evaluation_contract"])
+    configured_classes = set(project.get("complexity_classes", []))
+    if configured_classes:
+        unrecognized = {
+            str(document["complexity_class"])
+            for document in project.get("documents", [])
+            if document.get("complexity_class")
+            and document["complexity_class"] not in configured_classes
+        }
+        if unrecognized:
+            raise ValueError("document complexity class must be in the versioned project taxonomy")
     _atomic_json(root / "project.json", project)
     append_event(root, event_type, summary)
 

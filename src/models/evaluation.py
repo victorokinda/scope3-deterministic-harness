@@ -18,6 +18,30 @@ class Split(StrEnum):
     HELD_OUT_TEST = "held_out_test"
 
 
+class EvaluationDocumentType(StrEnum):
+    CONSTRUCTION_EPD = "construction_epd"
+    IT_EQUIPMENT_PCF = "it_equipment_pcf"
+    IT_EQUIPMENT_PER = "it_equipment_per"
+    UNKNOWN = "unknown"
+
+
+class RenderingClass(StrEnum):
+    NATIVE = "native"
+    SCANNED = "scanned"
+    UNKNOWN = "unknown"
+
+
+class AnalysisDimensions(StrictModel):
+    document_type: EvaluationDocumentType
+    field: str | None = None
+    tier: str | None = None
+    split: Split | None = None
+    source_format: str
+    rendering_class: RenderingClass = RenderingClass.UNKNOWN
+    complexity_class: str
+    complexity_taxonomy_version: str
+
+
 class SplitPermission(StrictModel):
     split: Split
     iteration_allowed: bool
@@ -120,6 +144,8 @@ class EvaluationProject(StrictModel):
     source_rights: tuple[SourceRightsRecord, ...] = ()
     primary_tiers: tuple[str, ...] = ("frontier_high", "mid", "low")
     ablation_reference_tier: str | None = None
+    complexity_taxonomy_version: str | None = None
+    complexity_classes: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def tier_plan(self) -> EvaluationProject:
@@ -130,6 +156,12 @@ class EvaluationProject(StrictModel):
             and self.ablation_reference_tier not in self.primary_tiers
         ):
             raise ValueError("A-D reference tier must be one preregistered primary tier")
+        if len(set(self.complexity_classes)) != len(self.complexity_classes):
+            raise ValueError("complexity classes must be unique")
+        if any(not item.strip() for item in self.complexity_classes):
+            raise ValueError("complexity classes cannot be empty")
+        if bool(self.complexity_classes) != bool(self.complexity_taxonomy_version):
+            raise ValueError("complexity classes and taxonomy version must be configured together")
         return self
 
 
@@ -260,6 +292,7 @@ class MetricValue(StrictModel):
     denominator: int | None = Field(default=None, ge=0)
     sample_count: int = Field(ge=0)
     evidence_class: str
+    dimensions: AnalysisDimensions | None = None
 
     @model_validator(mode="after")
     def metric_is_evidenced(self) -> MetricValue:

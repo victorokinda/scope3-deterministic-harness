@@ -14,10 +14,11 @@ This directory contains the selected build methodology, six normative contracts,
 10. [0.2 evaluation build decisions](PHASE_8_0_2_BUILD_DECISIONS.md)
 11. [Evaluation contract migration notes](EVALUATION_CONTRACT_MIGRATION.md)
 12. [0.2 as-built draft](../docs/09_0.2_As_Built.md)
+13. [0.2 A–D requirement traceability](../docs/10_0.2_Requirement_Traceability.md)
 
 ## Contract schema index
 
-Generated JSON Schemas live in `contracts/`. The shared schema bundle is **1.3.0**; evaluation records use object contract version **0.2.0**. Evaluation schemas: `EvaluationProject`, `RetentionPolicy`, `SourceRightsRecord`, `ExternalProcessingAuthorization`, `CostSchedule`, `TierProfile`, `TierRegistry`, `SplitPermission`, `AnnotationPass`, `AnnotationRecord`, `ModelPredictionRecord`, `OperationalHITLDecision`, `StageOutput`, `EvaluationError`, `MetricValue`, `DeterministicResultReference`, `EvaluationRunManifest`, `HeldOutScoringState`, `ComparisonManifest`, and `CapstoneArtifactReference`. `EvaluationRunManifest` is distinct from the legacy calculation `RunManifest`. Regenerate with `scope3-harness contracts build`; check exact parity with `scope3-harness contracts validate`. Do not alter old run artifacts to conform to new schemas.
+Generated JSON Schemas live in `contracts/`. The current shared schema bundle is **1.4.0**; evaluation records use object contract version **0.2.0**. Evaluation schemas include `AnalysisDimensions` for source format and project-configured complexity taxonomy. The prior 1.3.0 digest file remains as a historical baseline. `EvaluationRunManifest` is distinct from the legacy calculation `RunManifest`. Regenerate with `scope3-harness contracts build`; check exact parity with `scope3-harness contracts validate` and verify evaluation digests with `sha256sum -c contracts/evaluation-schema-digests-1.4.0.txt`. Do not alter old run artifacts to conform to new schemas.
 
 The historical implementation build is Phases 0–6, followed by the Phase 7 evaluation-readiness documentation. The 0.2 build proceeds through phases A–D; its current implementation and gate status are tracked in [`BUILD_PROGRESS.md`](../BUILD_PROGRESS.md), and the as-built page remains a draft until the gates are reconciled. After Phases 0–6, use the
 [Phase 7 evaluation readiness and execution prompt](prompts/phase_7_evaluation_readiness_and_execution.md)
@@ -28,7 +29,7 @@ describe candidate sourcing, rights review, downloads, and provenance capture.
 Phase 7 does not waive any SPEC_05
 entry criteria or imply that a real-corpus evaluation has been completed.
 
-For the 0.2 evaluation expansion, use the [0.2 evaluation build playbook](../docs/08_0.2_Evaluation_Build_Playbook.md) and its [phase prompts](../docs/prompts/README.md). The 0.2-B tag is not merged into current `main`; see the build progress record before treating its requirements as implemented. The 0.2 decisions supersede the 2026-11-19 Phase 7 rights, model-comparison, UI-scope, and reporting choices where they conflict. The historical Phase 7 record remains for audit history.
+For the 0.2 evaluation expansion, use the [0.2 evaluation build playbook](../docs/08_0.2_Evaluation_Build_Playbook.md), its [phase prompts](../docs/prompts/README.md), and the [A–D requirement checklist](../docs/10_0.2_Requirement_Traceability.md). The 0.2-B tag is not merged into current `main`; see the build progress record before treating its implementation as current. The 0.2 decisions supersede the 2026-11-19 Phase 7 rights, model-comparison, UI-scope, and reporting choices where they conflict. The historical Phase 7 record remains for audit history.
 
 Performance thresholds are study targets, not demonstrated results. Refer to SPEC_00 and SPEC_05 for the research dossier's limits and required evaluation evidence.
 

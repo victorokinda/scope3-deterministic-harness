@@ -49,6 +49,25 @@ def test_project_requires_safe_retention_and_explicit_three_tier_plan() -> None:
         external_processing=ExternalProcessingAuthorization(enabled=False),
     )
     assert project.ablation_reference_tier is None
+    project_with_taxonomy = EvaluationProject(
+        project_id="p-taxonomy",
+        name="synthetic taxonomy",
+        created_at=NOW,
+        retention_policy=project.retention_policy,
+        external_processing=project.external_processing,
+        complexity_taxonomy_version="project-v1",
+        complexity_classes=("low", "high"),
+    )
+    assert project_with_taxonomy.complexity_taxonomy_version == "project-v1"
+    with pytest.raises(ValidationError):
+        EvaluationProject(
+            project_id="p-taxonomy-invalid",
+            name="missing taxonomy version",
+            created_at=NOW,
+            retention_policy=project.retention_policy,
+            external_processing=project.external_processing,
+            complexity_classes=("low", "high"),
+        )
     with pytest.raises(ValidationError):
         EvaluationProject(
             project_id="p2",

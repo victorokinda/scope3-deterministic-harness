@@ -79,3 +79,53 @@ def test_run_verifier_checks_saved_output_hashes(tmp_path):
     artifact.write_text("tampered\n", encoding="utf-8")
     result = verify_run_artifacts(run_dir)
     assert result["artifact_integrity"] == "mismatch"
+
+
+def test_comparison_calculates_paired_case_deltas_and_lists_missing_cases(tmp_path):
+    runs = []
+    for run_id, tier, exact, case_ids in (
+        ("base", "frontier_high", 1, ["c1", "c2"]),
+        ("next", "mid", 0, ["c1"]),
+    ):
+        run_dir = tmp_path / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "run_manifest.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "complete",
+                    "tier_id": tier,
+                    "split": "validation",
+                    "mode": "Primary comparison (all three tiers)",
+                    "ablation": None,
+                    "input_manifest_sha256": "same-input-hash",
+                    "skills": ["construction_epd"],
+                    "input_case_count": len(case_ids),
+                    "source_inputs": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "predictions.jsonl").write_text(
+            "".join(json.dumps({"case_id": case_id}) + "\n" for case_id in case_ids),
+            encoding="utf-8",
+        )
+        (run_dir / "metrics.json").write_text(
+            json.dumps(
+                {
+                    "case_scores": [
+                        {"case_id": case_id, "field": "identity", "exact_match": exact}
+                        for case_id in case_ids
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        runs.append(run_dir)
+
+    comparison = generate_comparison(tmp_path / "comparisons" / "c1", runs)
+    paired = json.loads(comparison["metrics"].read_text(encoding="utf-8"))
+    assert paired["paired_metrics_status"] == "partial"
+    assert paired["paired_deltas"][0]["case_count"] == 1
+    assert paired["paired_deltas"][0]["exact_match_delta"] == "-1"
+    assert paired["missing_cases"]["next"]["comparison_missing"] == ["c2"]

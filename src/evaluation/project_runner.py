@@ -215,6 +215,28 @@ def _score(
     run_id: str,
 ) -> dict[str, Any]:
     by_field: dict[str, Any] = {}
+    case_scores: list[dict[str, Any]] = []
+    for prediction, gold in zip(predictions, labels, strict=True):
+        if gold is None:
+            continue
+        for field in ANNOTATION_FIELDS:
+            if field in gold:
+                case_scores.append(
+                    {
+                        "case_id": prediction["case_id"],
+                        "field": field,
+                        "exact_match": int(
+                            gold[field] == prediction["prediction_projection"][field]
+                        ),
+                        "source_format": prediction.get("source_format", "unknown"),
+                        "complexity_class": prediction.get("complexity_class", "unclassified"),
+                        "complexity_taxonomy_version": prediction.get(
+                            "complexity_taxonomy_version"
+                        ),
+                        "sample_count": 1,
+                        "evidence_class": evidence,
+                    }
+                )
     for field in ANNOTATION_FIELDS:
         pairs = [
             (gold[field], prediction["prediction_projection"][field])
@@ -267,6 +289,8 @@ def _score(
     false_auto = sum(expected and auto_pass for expected, auto_pass in critical_pairs)
     by_document_class_indices: dict[str, list[int]] = {}
     by_document_type_indices: dict[str, list[int]] = {}
+    by_complexity_indices: dict[str, list[int]] = {}
+    by_format_indices: dict[str, list[int]] = {}
     lineage_required = (
         "source_id",
         "source_sha256",
@@ -287,6 +311,10 @@ def _score(
         by_document_class_indices.setdefault(category, []).append(index)
         file_type = Path(str(item.get("source_filename", "unknown"))).suffix or "unknown"
         by_document_type_indices.setdefault(file_type, []).append(index)
+        complexity = str(item.get("complexity_class") or "unclassified")
+        by_complexity_indices.setdefault(complexity, []).append(index)
+        source_format = str(item.get("source_format") or file_type.lstrip(".") or "unknown")
+        by_format_indices.setdefault(source_format, []).append(index)
         extraction = item.get("prediction", {})
         extraction = extraction if isinstance(extraction, dict) else {}
         lineage_values = {
@@ -414,6 +442,7 @@ def _score(
         },
     ]
     return {
+        "case_scores": case_scores,
         "metrics": [{"name": field, **stats} for field, stats in by_field.items()]
         + auxiliary
         + [
@@ -461,6 +490,12 @@ def _score(
             "by_field": by_field,
             "by_document_class": by_document_class,
             "by_document_type": by_document_type,
+            "by_format": {
+                key: grouped_quality(indices) for key, indices in by_format_indices.items()
+            },
+            "by_complexity": {
+                key: grouped_quality(indices) for key, indices in by_complexity_indices.items()
+            },
             "by_run": {run_id: grouped_quality(list(range(len(predictions))))},
         },
         "overall_exact_fields": {
@@ -626,7 +661,7 @@ def execute_project_evaluation(
     selected_docs = []
     split_map = {item["case_id"]: item for item in project.get("split_assignments", [])}
     for doc in docs:
-        cases = [doc]
+        cases = [{**doc, "case_id": str(doc.get("case_id", doc["document_id"]))}]
         ledger_ref = project.get("ledger")
         pairing_ref = project.get("pairing")
         if ledger_ref and pairing_ref:
@@ -826,6 +861,14 @@ def execute_project_evaluation(
                         "prediction_projection": projection,
                         "document_class": category.value,
                         "source_filename": document.get("original_filename", "unknown"),
+                        "source_format": Path(
+                            str(document.get("original_filename", "unknown"))
+                        ).suffix.lstrip(".").casefold()
+                        or "unknown",
+                        "complexity_class": document.get("complexity_class") or "unclassified",
+                        "complexity_taxonomy_version": project.get(
+                            "complexity_taxonomy_version"
+                        ),
                         "triage_state": triage.state,
                         "triage_reason": triage.reason_code,
                         "citation_count": citation_count,
@@ -961,9 +1004,24 @@ def execute_project_evaluation(
                             "document_id": d["document_id"],
                             "sha256": d["sha256"],
                             "case_id": d.get("case_id"),
+                            "complexity_class": d.get("complexity_class", "unclassified"),
+                            "complexity_taxonomy_version": project.get(
+                                "complexity_taxonomy_version"
+                            ),
                         }
                         for d in selected_docs
                     ],
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest(),
+            "complexity_taxonomy_version": project.get("complexity_taxonomy_version"),
+            "complexity_classes": project.get("complexity_classes", []),
+            "complexity_taxonomy_sha256": sha256(
+                json.dumps(
+                    {
+                        "version": project.get("complexity_taxonomy_version"),
+                        "classes": project.get("complexity_classes", []),
+                    },
                     sort_keys=True,
                 ).encode()
             ).hexdigest(),
@@ -981,7 +1039,7 @@ def execute_project_evaluation(
             "rubric_source_sha256": _file_sha256(REPOSITORY_ROOT / "src/verification/rubric.py"),
             "calculator_source_sha256": _file_sha256(REPOSITORY_ROOT / "src/calculator/engine.py"),
             "schema_bundle_sha256": _file_sha256(
-                REPOSITORY_ROOT / "specs/contracts/evaluation-schema-digests-1.3.0.txt"
+                REPOSITORY_ROOT / "specs/contracts/evaluation-schema-digests-1.4.0.txt"
             ),
             "extraction_profile_sha256": sha256(
                 json.dumps(

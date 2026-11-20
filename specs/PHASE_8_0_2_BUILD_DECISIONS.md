@@ -27,3 +27,7 @@ These decisions supersede conflicting rights, model-comparison, UI-scope, and re
 **Implementation supersession (2026-11-20):** B02-05's historical `frontier_high` default is superseded by the no-hidden-default guardrail: the project reference tier is nullable until an ablation launch, and the user must explicitly choose the reference tier. SPEC_05 v1.6 advances the shared schema bundle to 1.3.0. This implementation note does not alter the historical decision table.
 
 This is a documentation/build authorization, not authorization to acquire real data, send documents to a model provider, or run a real benchmark. The 0.2 phases must first implement the contracts and local synthetic verification path. Real evaluation remains subject to the updated readiness gates and explicit per-project processing configuration.
+
+## Accepted 2026-11-20 amendment
+
+**B02-12 — Project-configured complexity taxonomy.** After corpus discovery, the project owner may define a versioned list of complexity classes and assign classes to documents. Freeze the taxonomy before final sample/split selection; do not infer classes from model output. Until a corpus is discovered and classified, complexity breakdowns remain `NA`/`NOT RUN`. `AnalysisDimensions` and project/metric contract fields are added in schema bundle 1.4.0. This amendment does not adopt the tagged 0.2-B branch's unrelated `EvaluationPurpose` contract fields or its separate run format.

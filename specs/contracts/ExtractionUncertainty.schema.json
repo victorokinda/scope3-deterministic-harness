@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.3.0:ExtractionUncertainty",
+  "$id": "urn:scope3:contracts:1.4.0:ExtractionUncertainty",
   "additionalProperties": false,
   "properties": {
     "affected_field_paths": {
@@ -47,5 +47,5 @@
   ],
   "title": "ExtractionUncertainty",
   "type": "object",
-  "x-schema-version": "1.3.0"
+  "x-schema-version": "1.4.0"
 }

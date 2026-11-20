@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -296,12 +297,23 @@ def verify_run_artifacts(run_dir: Path) -> dict[str, Any]:
 
 
 def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str, Path]:
-    if not run_dirs:
-        raise ValueError("comparison requires at least one saved run")
+    if len(run_dirs) < 2:
+        raise ValueError("comparison requires at least two saved runs")
     children = []
     paired_metrics: dict[str, Any] = {}
+    case_score_maps: dict[str, dict[tuple[str, str], int]] = {}
+    case_sets: dict[str, set[str]] = {}
     compatibility_values: dict[str, set[str]] = {
-        key: set() for key in ("split", "mode", "ablation", "input_manifest_sha256", "skills")
+        key: set()
+        for key in (
+            "split",
+            "mode",
+            "ablation",
+            "input_manifest_sha256",
+            "skills",
+            "complexity_taxonomy_version",
+            "complexity_classes",
+        )
     }
     for run_dir in run_dirs:
         manifest_path = run_dir / "run_manifest.json"
@@ -312,9 +324,24 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
                 json.dumps(manifest.get(key, "NA"), sort_keys=True, default=str)
             )
         metrics_path = run_dir / "metrics.json"
-        paired_metrics[run_id] = (
-            _read_object(metrics_path) if metrics_path.is_file() else {"status": "not_run"}
-        )
+        metrics = _read_object(metrics_path) if metrics_path.is_file() else {"status": "not_run"}
+        paired_metrics[run_id] = metrics
+        case_score_maps[run_id] = {
+            (str(row["case_id"]), str(row["field"])): int(row["exact_match"])
+            for row in metrics.get("case_scores", [])
+            if isinstance(row, dict)
+            and "case_id" in row
+            and "field" in row
+            and row.get("exact_match") in {0, 1}
+        }
+        prediction_path = run_dir / "predictions.jsonl"
+        case_sets[run_id] = set()
+        if prediction_path.is_file():
+            for line in prediction_path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    prediction = json.loads(line)
+                    if prediction.get("case_id") is not None:
+                        case_sets[run_id].add(str(prediction["case_id"]))
         children.append(
             {
                 "run_id": run_id,
@@ -336,12 +363,52 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
         key for key, values in compatibility_values.items() if len(values) > 1
     ]
     compatible = not incompatible_dimensions
+    baseline_id = str(children[0]["run_id"])
+    paired_deltas = []
+    missing_cases = {}
+    for child in children[1:]:
+        run_id = str(child["run_id"])
+        common_cases = case_sets[baseline_id] & case_sets[run_id]
+        missing_cases[run_id] = {
+            "baseline_missing": sorted(case_sets[run_id] - case_sets[baseline_id]),
+            "comparison_missing": sorted(case_sets[baseline_id] - case_sets[run_id]),
+        }
+        left, right = case_score_maps[baseline_id], case_score_maps[run_id]
+        common_scores = {
+            key for key in left.keys() & right.keys() if key[0] in common_cases
+        }
+        fields = sorted({field for _, field in common_scores})
+        for field in fields:
+            keys = sorted(key for key in common_scores if key[1] == field)
+            left_sum = sum(left[key] for key in keys)
+            right_sum = sum(right[key] for key in keys)
+            count = len(keys)
+            paired_deltas.append(
+                {
+                    "baseline_run_id": baseline_id,
+                    "comparison_run_id": run_id,
+                    "field": field,
+                    "case_count": count,
+                    "baseline_exact_numerator": left_sum,
+                    "comparison_exact_numerator": right_sum,
+                    "denominator": count,
+                    "exact_match_delta": (
+                        str(Decimal(right_sum - left_sum) / Decimal(count)) if count else None
+                    ),
+                    "case_ids": sorted({case_id for case_id, _ in keys}),
+                }
+            )
+    failed_runs = [child["run_id"] for child in children if child["status"] != "complete"]
+    missing_any = any(
+        values["baseline_missing"] or values["comparison_missing"]
+        for values in missing_cases.values()
+    )
     paired_status = "compatible" if compatible else "not_paired"
     paired_metrics_status = (
         "available"
-        if compatible
-        and all(child.get("status") == "complete" for child in children)
-        and all(int(child.get("input_case_count", 0)) > 0 for child in children)
+        if compatible and paired_deltas and not failed_runs and not missing_any
+        else "partial"
+        if compatible and paired_deltas
         else "not_run"
     )
     comparison = {
@@ -350,6 +417,12 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
         "children": children,
         "paired_comparison_status": paired_status,
         "paired_metrics_status": paired_metrics_status,
+        "paired_metrics_limitation": (
+            "Case level exact-match differences only; no confidence intervals."
+        ),
+        "paired_deltas": paired_deltas,
+        "missing_cases": missing_cases,
+        "failed_runs": failed_runs,
         "incompatible_dimensions": incompatible_dimensions,
         "source_bytes_included": False,
     }
@@ -375,11 +448,30 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
             f"`{child['evidence_class']}` | `{child['manifest_sha256']}` |"
         )
     report_lines += ["", "Run bundles are referenced by ID/hash; source bytes are excluded.", ""]
-    report_lines.insert(
-        -1,
-        f"Plan compatibility: `{paired_status}`; paired metrics: `{paired_metrics_status}`; "
-        "incompatible dimensions: "
-        f"`{', '.join(incompatible_dimensions) if incompatible_dimensions else 'none'}`.",
+    report_lines.extend(
+        [
+            f"Plan compatibility: `{paired_status}`; paired metrics: `{paired_metrics_status}`; "
+            "incompatible dimensions: "
+            f"`{', '.join(incompatible_dimensions) if incompatible_dimensions else 'none'}`.",
+            "",
+            "| Baseline run | Comparison run | Field | Paired cases | Exact-match delta |",
+            "|---|---|---|---:|---:|",
+        ]
+    )
+    report_lines.extend(
+        f"| `{item['baseline_run_id']}` | `{item['comparison_run_id']}` | "
+        f"`{item['field']}` | {item['case_count']} | `{item['exact_match_delta']}` |"
+        for item in paired_deltas
+    )
+    report_lines.extend(
+        [
+            "",
+            f"Failed runs: `{', '.join(failed_runs) if failed_runs else 'none'}`. "
+            f"Missing cases by run: `{json.dumps(missing_cases, sort_keys=True)}`.",
+            "Pairwise estimates are unadjusted case-level exact-match differences; "
+            "confidence intervals are not implemented.",
+            "",
+        ]
     )
     report_path = comparison_dir / "report.md"
     report_path.write_text("\n".join(report_lines), encoding="utf-8")
@@ -390,6 +482,10 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
                 "comparison_id": comparison_dir.name,
                 "paired_comparison_status": paired_status,
                 "paired_metrics_status": paired_metrics_status,
+                "paired_metrics_limitation": comparison["paired_metrics_limitation"],
+                "paired_deltas": paired_deltas,
+                "missing_cases": missing_cases,
+                "failed_runs": failed_runs,
                 "incompatible_dimensions": incompatible_dimensions,
                 "runs": paired_metrics,
             },

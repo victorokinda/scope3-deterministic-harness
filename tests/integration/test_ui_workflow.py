@@ -38,6 +38,19 @@ def test_project_creation_rejects_git_workspaces():
         create_project(Path.cwd() / "data" / "test-workbench", "not-allowed")
 
 
+def test_frozen_split_locks_project_complexity_taxonomy(tmp_path):
+    root = tmp_path / "taxonomy-project"
+    project = create_project(root, "synthetic taxonomy")
+    project["complexity_taxonomy_version"] = "synthetic-v1"
+    project["complexity_classes"] = ["simple", "complex"]
+    save_project(root, project, event_type="taxonomy_saved", summary={})
+    project["split_frozen"] = True
+    save_project(root, project, event_type="split_frozen", summary={})
+    project["complexity_classes"] = ["simple", "dense"]
+    with pytest.raises(ValueError, match="locks the project complexity taxonomy"):
+        save_project(root, project, event_type="taxonomy_changed", summary={})
+
+
 def test_config_a_stays_blocked_without_research_adapter(tmp_path):
     root = tmp_path / "project"
     create_project(root, "synthetic-only")

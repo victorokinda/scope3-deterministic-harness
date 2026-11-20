@@ -1,6 +1,6 @@
 # Evaluation contract migration notes
 
-**Target evaluation contract:** object version 0.2.0, generated schema bundle 1.3.0.
+**Target evaluation contract:** object version 0.2.0, generated schema bundle 1.4.0.
 
 ## Historical manifests and runs
 
@@ -13,4 +13,4 @@
 
 ## SPEC_05 decision history
 
-SPEC_05 v1.3 and `PHASE_7_EVALUATION_DECISIONS.md` are retained historical evidence. The Phase 8 0.2 decision record explicitly supersedes conflicting Phase 7 / SPEC_05 v1.3 rights, comparison, workbench, and reporting rules. This does not establish that earlier rights gates were absent or that earlier decisions were invalid when made. SPEC_05 v1.4 records the approved 0.2 policy; v1.5 serializes project/run contracts; v1.6 removes the hidden A–D reference-tier default and advances the generated schema bundle to 1.3.0. Existing projects that explicitly stored `frontier_high` retain that value; new projects leave it unset until selection. No historical source eligibility or prior run status is retroactively changed.
+SPEC_05 v1.3 and `PHASE_7_EVALUATION_DECISIONS.md` are retained historical evidence. The Phase 8 0.2 decision record explicitly supersedes conflicting Phase 7 / SPEC_05 v1.3 rights, comparison, workbench, and reporting rules. This does not establish that earlier rights gates were absent or that earlier decisions were invalid when made. SPEC_05 v1.4 records the approved 0.2 policy; v1.5 serializes project/run contracts; v1.6 removes the hidden A–D reference-tier default and advances the generated schema bundle to 1.3.0. Existing projects that explicitly stored `frontier_high` retain that value; new projects leave it unset until selection. The 2026-11-20 taxonomy amendment adds optional versioned project complexity classes and metric dimensions in schema bundle 1.4.0; it does not change prior runs or invent classes for projects before corpus discovery. No historical source eligibility or prior run status is retroactively changed.

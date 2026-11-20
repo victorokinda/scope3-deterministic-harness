@@ -203,7 +203,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:scope3:contracts:1.3.0:EvaluationProject",
+  "$id": "urn:scope3:contracts:1.4.0:EvaluationProject",
   "additionalProperties": false,
   "properties": {
     "ablation_reference_tier": {
@@ -217,6 +217,26 @@
       ],
       "default": null,
       "title": "Ablation Reference Tier"
+    },
+    "complexity_classes": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Complexity Classes",
+      "type": "array"
+    },
+    "complexity_taxonomy_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Complexity Taxonomy Version"
     },
     "contract_version": {
       "default": "0.2.0",
@@ -273,5 +293,5 @@
   ],
   "title": "EvaluationProject",
   "type": "object",
-  "x-schema-version": "1.3.0"
+  "x-schema-version": "1.4.0"
 }

@@ -76,6 +76,107 @@ def evaluate_command(
     typer.echo(json.dumps(result, sort_keys=True))
 
 
+@evaluation_app.command("run")
+def evaluation_run(
+    project: Annotated[Path, typer.Option("--project", exists=True, file_okay=False)],
+    split: Annotated[str, typer.Option("--split")] = "development",
+    tiers: Annotated[
+        list[str] | None, typer.Option("--tier", help="Repeat for each explicitly selected tier")
+    ] = None,
+    skills: Annotated[
+        list[str] | None, typer.Option("--skill", help="Repeat for each selected extraction skill")
+    ] = None,
+    mode: Annotated[str, typer.Option("--mode", help="primary or ablation")] = "primary",
+    ablation: Annotated[str | None, typer.Option("--ablation")] = None,
+    final_intent: Annotated[
+        bool, typer.Option("--final-intent", help="Explicit one-time held-out scoring intent")
+    ] = False,
+) -> None:
+    """Run a project evaluation after validating split, tiers, skills, and authorization."""
+    from .evaluation.project_runner import execute_project_evaluation
+
+    tiers = tiers or []
+    skills = skills or []
+    selected_mode = (
+        "Primary comparison (all three tiers)"
+        if mode == "primary"
+        else "A–D architecture ablation"
+        if mode == "ablation"
+        else ""
+    )
+    if not selected_mode:
+        typer.echo("--mode must be primary or ablation", err=True)
+        raise typer.Exit(code=2)
+    try:
+        result = execute_project_evaluation(
+            project,
+            mode=selected_mode,
+            split=split,
+            selected_tiers=tiers,
+            skills=skills,
+            ablation=ablation,
+            final_intent=final_intent,
+        )
+        run_records = []
+        for run_dir in result["run_dirs"]:
+            manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+            run_records.append(
+                {
+                    "run_id": manifest["run_id"],
+                    "status": manifest["status"],
+                    "artifact_path": str(run_dir),
+                }
+            )
+        comparison = result.get("comparison", {})
+        comparison_manifest = comparison.get("manifest")
+        comparison_id = None
+        if comparison_manifest is not None:
+            comparison_id = json.loads(comparison_manifest.read_text(encoding="utf-8")).get(
+                "comparison_id"
+            )
+        payload = {
+            "status": "complete"
+            if run_records and all(item["status"] == "complete" for item in run_records)
+            else "failed",
+            "runs": run_records,
+            "comparison_id": comparison_id,
+            "artifact_paths": [item["artifact_path"] for item in run_records]
+            + [str(path) for path in comparison.values()],
+        }
+        typer.echo(json.dumps(payload, sort_keys=True))
+        if payload["status"] != "complete":
+            raise typer.Exit(code=1)
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        typer.echo(f"evaluation run refused or failed: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+
+
+@evaluation_app.command("list")
+def evaluation_list(
+    project: Annotated[Path, typer.Option("--project", exists=True, file_okay=False)],
+) -> None:
+    """List immutable project runs and their current status."""
+    run_root = project / "runs"
+    records = []
+    if run_root.is_dir():
+        for manifest_path in sorted(run_root.glob("*/run_manifest.json")):
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                typer.echo(f"invalid run manifest {manifest_path}: {exc}", err=True)
+                raise typer.Exit(code=2) from exc
+            records.append(
+                {
+                    "run_id": manifest.get("run_id", manifest_path.parent.name),
+                    "status": manifest.get("status", "unknown"),
+                    "tier_id": manifest.get("tier_id", "NA"),
+                    "split": manifest.get("split", "NA"),
+                    "artifact_path": str(manifest_path.parent),
+                }
+            )
+    typer.echo(json.dumps({"runs": records}, sort_keys=True))
+
+
 @evaluation_app.command("report")
 def evaluation_report(
     run_id: str,

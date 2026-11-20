@@ -1,15 +1,15 @@
 # Evaluation and Ablation Playbook
 
 **Protocol version:** 0.2
-**Authority:** `specs/SPEC_05_Evaluation_Ablation_and_Testing.md` v1.6; `specs/PHASE_8_0_2_BUILD_DECISIONS.md`
+**Authority:** `specs/SPEC_05_Evaluation_Ablation_and_Testing.md` v1.7; `specs/PHASE_8_0_2_BUILD_DECISIONS.md`
 **Build instructions:** [`08_0.2_Evaluation_Build_Playbook.md`](08_0.2_Evaluation_Build_Playbook.md)
 **Current status:** See the [Phase 0.2 as-built draft](09_0.2_As_Built.md). Real-corpus scoring has not been run; no provider was contacted during the workbench build.
 
 ## 1. Purpose and comparison design
 
-This playbook defines evaluation protocol, not evidence of a completed study. A local project workbench and saved-run reporting are committed in current `main`; consult [current CLI help](08_0.2_Evaluation_Build_Playbook.md#5-current-cli-and-ui-interface) and the [0.2 as-built draft](09_0.2_As_Built.md) for executable behavior and limits. Project evaluation launch is currently through the UI; project `evaluate run` and `list` CLI commands are absent. Real-corpus scoring has not been run.
+This playbook defines evaluation protocol, not evidence of a completed study. A local project workbench, CLI `evaluate run`/`list`, and saved-run reporting are in current `main`; consult [current CLI help](08_0.2_Evaluation_Build_Playbook.md#5-current-cli-and-ui-interface), the [0.2 as-built draft](09_0.2_As_Built.md), and the [A–D requirement checklist](10_0.2_Requirement_Traceability.md) for executable behavior and limits. Real-corpus scoring has not been run.
 
-The **primary comparison** runs the same production extraction/validation path on the same selected cases with three explicitly configured model profiles: `frontier_high`, `mid`, and `low`. The comparison is paired only when its saved run inputs are compatible; the current runner stores child metrics and compatibility status but does not calculate paired differences. The **A–D architecture ablation** remains secondary and requires one explicitly selected reference tier; there is no default tier. Config A remains research-only.
+The **primary comparison** runs the same production extraction/validation path on the same selected cases with three explicitly configured model profiles: `frontier_high`, `mid`, and `low`. Comparison bundles calculate paired case-level exact-match differences where saved metrics and inputs align; confidence intervals and paired safety/latency/cost measures remain unavailable. The **A–D architecture ablation** remains secondary and requires one explicitly selected reference tier; there is no default tier. Config A remains research-only.
 
 The primary KIE endpoint and supporting safety/operational measures are defined in SPEC_05. The target remains 40 purposively selected construction EPDs and IT equipment PCFs/PERs; report actual composition and do not force category quotas or claim representativeness. Real and synthetic evidence, real and synthetic ledger pairings, automatic and human-corrected outputs, and primary and secondary comparisons remain separate.
 
@@ -58,7 +58,7 @@ scope3-harness evaluate compare RUN_ID... --project PATH
 scope3-harness ui-smoke
 ```
 
-Project evaluation launch and local workflow are performed through the Streamlit UI; the CLI does not yet have project `run` or `list` commands. The legacy `evaluate --offline --config A|B|C|D --split synthetic` command reports synthetic fixture inventory and does not score model performance. See the [0.2 as-built draft](09_0.2_As_Built.md) for limits and gates.
+Project evaluation launch is available through the Streamlit UI and `scope3-harness evaluate run`; `evaluate list` lists saved runs. The legacy `evaluate --offline --config A|B|C|D --split synthetic` command reports synthetic fixture inventory and does not score model performance. See the [0.2 as-built draft](09_0.2_As_Built.md) for limits and gates.
 
 ## 5. Run artifacts and capstone snippets
 

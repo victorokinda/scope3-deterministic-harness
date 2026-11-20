@@ -300,6 +300,18 @@ def main() -> None:
                 min_value=0,
                 value=int(project.get("annotation_delay_days") or 0),
             )
+            taxonomy_version = st.text_input(
+                "Complexity taxonomy version",
+                value=project.get("complexity_taxonomy_version") or "",
+                disabled=bool(project.get("split_frozen")),
+                help="Set after document discovery and freeze before final sample/split selection.",
+            )
+            complexity_classes = st.text_input(
+                "Complexity classes (comma separated)",
+                value=", ".join(project.get("complexity_classes", [])),
+                disabled=bool(project.get("split_frozen")),
+                help="Project-defined classes; record only after corpus discovery.",
+            )
             retention_days = st.number_input(
                 "Fixed retention days (0 means retain while replayable + owner disposition)",
                 min_value=0,
@@ -321,11 +333,17 @@ def main() -> None:
             if external_enabled and (not external_actor.strip() or not external_scope.strip()):
                 st.error("External authorization requires a local authorizer ID and scope.")
             else:
+                classes = [item.strip() for item in complexity_classes.split(",") if item.strip()]
+                if classes and not taxonomy_version.strip():
+                    st.error("Complexity classes require a taxonomy version.")
+                    st.stop()
                 project["annotators"] = {
                     "owner_id": owner_id.strip(),
                     "additional_ids": [v.strip() for v in additional.split(",") if v.strip()],
                 }
                 project["annotation_delay_days"] = int(delay_days)
+                project["complexity_taxonomy_version"] = taxonomy_version.strip() or None
+                project["complexity_classes"] = list(dict.fromkeys(classes))
                 project["retention_policy"]["retention_days"] = int(retention_days) or None
                 project["external_processing"] = {"enabled": external_enabled}
                 if external_enabled:
@@ -423,6 +441,7 @@ def main() -> None:
             for doc in project.get("documents", [])
         }
         rows = []
+        complexity_options = ["unclassified", *project.get("complexity_classes", [])]
         for entry in inventory:
             supported = entry["status"] == "selected_supported"
             already = entry["name"] in existing
@@ -431,6 +450,7 @@ def main() -> None:
                     "select": supported and not already,
                     "filename": entry["name"],
                     "format": entry["type"],
+                    "complexity_class": "unclassified",
                     "status": "already registered" if already else entry["status"],
                     "category": "unknown",
                     "evidence_class": "unclassified",
@@ -455,6 +475,9 @@ def main() -> None:
                     "select": st.column_config.CheckboxColumn("Import", default=False),
                     "category": st.column_config.SelectboxColumn(
                         "Category", options=["unknown", "construction_epd", "it_equipment_pcf"]
+                    ),
+                    "complexity_class": st.column_config.SelectboxColumn(
+                        "Complexity class", options=complexity_options
                     ),
                     "evidence_class": st.column_config.SelectboxColumn(
                         "Evidence class", options=["unclassified", "real", "synthetic"]
@@ -503,6 +526,11 @@ def main() -> None:
                         parser_name=parser_name,
                     )
                     record["evidence_class"] = row["evidence_class"]
+                    record["complexity_class"] = (
+                        None
+                        if row["complexity_class"] == "unclassified"
+                        else row["complexity_class"]
+                    )
                     project["documents"].append(record)
                     from src.models.evaluation import SourceRightsRecord
 

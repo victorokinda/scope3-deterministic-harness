@@ -52,3 +52,28 @@ def test_unadjudicated_citation_and_numeric_fidelity_remain_not_run():
     assert by_name["citation_fidelity"]["value"] is None
     assert by_name["numeric_fidelity"]["status"] == "not_run"
     assert by_name["numeric_fidelity"]["value"] is None
+
+
+def test_metrics_break_down_by_source_format_and_configured_complexity():
+    metrics = _score(
+        [
+            {
+                "case_id": "case-1",
+                "prediction_projection": {"identity": {}, "product_variants": []},
+                "citation_count": 0,
+                "numeric_claim_count": 0,
+                "triage_state": "NEEDS_REVIEW",
+                "document_class": "construction_epd",
+                "source_filename": "report.pdf",
+                "source_format": "pdf",
+                "complexity_class": "dense-table-v1",
+            }
+        ],
+        [{"identity": {}, "product_variants": []}],
+        "synthetic_only",
+        latency_seconds=Decimal("0.1"),
+        run_id="case-run",
+    )
+    assert "pdf" in metrics["breakdowns"]["by_format"]
+    assert "dense-table-v1" in metrics["breakdowns"]["by_complexity"]
+    assert metrics["case_scores"][0]["complexity_class"] == "dense-table-v1"
