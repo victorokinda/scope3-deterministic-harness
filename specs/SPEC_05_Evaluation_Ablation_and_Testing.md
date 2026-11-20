@@ -3,6 +3,8 @@
 **Version:** 1.6 (0.2 build)
 **Status:** Contract baseline
 
+This specification defines required behavior; it is not an implementation status report. The current project CLI and workflow gaps are tracked in [`BUILD_PROGRESS.md`](../BUILD_PROGRESS.md) and the [0.2 as-built draft](../docs/09_0.2_As_Built.md). In particular, current `main` does not provide the project `evaluate run` or `list` commands described below.
+
 **Version 1.4 amendment (2026-11-20):** Replaces open-rights-first sourcing with an evaluation-eligibility rule that does not require free-use rights; defines primary three-tier full-pipeline comparison, an end-to-end local workbench, an agent-led skill iteration CLI, run-versioned reporting artifacts, and 0.2 build outputs. See [`PHASE_8_0_2_BUILD_DECISIONS.md`](PHASE_8_0_2_BUILD_DECISIONS.md) and the [0.2 build playbook](../docs/08_0.2_Evaluation_Build_Playbook.md). The 2026-11-19 Phase 7 decisions remain historical and are superseded where they conflict.
 
 **Version 1.5 amendment (2026-11-20):** Adds typed evaluation project, rights/access, retention/export, tier, annotation, prediction, HITL, run/comparison, stage/error, metric, and capstone-reference contracts. Migration behavior is documented in [`EVALUATION_CONTRACT_MIGRATION.md`](EVALUATION_CONTRACT_MIGRATION.md). No historical artifact is rewritten.

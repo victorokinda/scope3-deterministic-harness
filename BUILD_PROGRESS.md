@@ -1,5 +1,18 @@
 # Build Progress
 
+## Current 0.2 status (2026-11-20)
+
+Implementation baseline reviewed: `main` at `0be0038` (merge PR #13; 0.2-C implementation commit `8de5f17`, tag `v0.2-phase8c`). This pass changes documentation only. The phase entries below preserve historical status and evidence from their respective build periods; older statements such as “current checkout” refer to those historical snapshots.
+
+| Phase | Current `main` status | History and evidence | Remaining work |
+|---|---|---|---|
+| 0.2-A — contracts and migration | Implementation merged through PR #12 (`dade31f`; phase commit `f85b865`, follow-up `d7fac07`; tag `v0.2-phase8a`). | Evaluation contracts and migration artifacts are present. The focused contract tests and schema validation are recorded in the 0.2-C/D verification below, but A's complete phase-specific gate set/sign-off is not separately recorded. | Reconcile the original A gate requirements with current tests and record exact gate outputs/sign-off. |
+| 0.2-B — evaluator and iteration CLI | **Not complete on current `main`.** | Commit `406ee35` / tag `v0.2-phase8b` exists on `build/phase-8.02b-multitier-pipeline-eval`, based on `dade31f`. It is not an ancestor of current `main`. Phase 0.2-C also branched from `dade31f`, so B's implementation was not merged forward. The B branch contains a different project workflow/CLI and schema bundle 1.4.0 (including `AnalysisDimensions`); current `main` instead has the C project runner/UI and schema bundle 1.3.0. Current `main` has saved-run `report`, `verify`, and `compare`, but no project `evaluate run` or `list` commands. | Compare the tagged B implementation, schema/contracts, and prompt against current C/D code; resolve contract/schema differences deliberately, then implement and test missing requirements including CLI parity, immutability, held-out guards, and failure behavior. |
+| 0.2-C — local project workbench | Implemented and committed in current `main`. | `8de5f17` / tag `v0.2-phase8c`, merged by `0be0038`. Workflow tests and UI smoke are recorded below. | Complete the 0.2-C acceptance review against its prompt, including gaps discovered in integrated testing. Provider-backed behavior and real sources remain unverified. |
+| 0.2-D — reporting and closeout | Reporting and saved-run commands are implemented in current `main`; final closeout remains open. | Reporting, comparison, verification, and capstone tests plus synthetic regeneration checks are recorded below. | Complete prior A/B gate reconciliation and integrated tests; update the as-built record with the resulting evidence. Do not mark full 0.2 complete yet. |
+
+No provider call or real source/ledger load was recorded for the 0.2-C/D build. Synthetic verification is implementation evidence, not evaluation evidence.
+
 | Phase | Status | Branch/commit/tag | Gate evidence | Open items |
 |---|---|---|---|---|
 | 0 — Foundation | Implemented; gate evidence incomplete; commit outside current ancestry | `build/phase-0-foundation` / `9f1b8ce` / `v0.1-phase0` | The tagged commit exists; required command outputs and reviewer sign-off are not recorded. `git merge-base --is-ancestor 9f1b8ce ddf91eb` returned false. | Architect disposition: reconcile phase-0 contract history with current baseline; do not cherry-pick or move tags as part of evaluation preparation. Record gate outputs/sign-off if the phase is re-established. |
@@ -8,7 +21,7 @@
 | 3 — KIE and skills | Implemented; historical automated gates recorded | `build/phase-3-kie` / `f5d7004` / `v0.1-phase3a` (earlier `v0.1-phase3` at `530a919`) | Historical progress records tests, Ruff/mypy, schema validation, and offline extraction fixture. | Provider adapter not runtime-exercised; no reviewed real gold set. |
 | 4 — Judge and triage | Implemented; historical automated gates recorded | `build/phase-4-judge` / `8d11824` / `v0.1-phase4` | Historical progress records focused/full tests, Ruff/mypy, and offline ambiguous-case CLI gate. | No empirical rubric calibration or real gold set. |
 | 5 — Pipeline and lineage | Implemented; historical automated gates recorded | `build/phase-5-pipeline` / `32d369b` / `v0.1-phase5` | Historical progress records tests, static checks, schema validation, offline run/verify/replay outputs. | Synthetic CLI case only; no real provider/parser orchestration benchmark. |
-| 6 — HITL and evaluation | Implemented; merged to current `main`; historical automated gates recorded | `build/phase-6-ui-evaluation` / `ea5a106` / `v0.1-phase6`; merge `ddf91eb` | Current HEAD is `ddf91eb` (`main`, also `origin/main`); Phase 6 merge is present. Historical progress records tests, static checks, A–D synthetic inventory commands, and UI smoke. | No reviewed gold corpus; runner reports inventory and no metrics; model matrix empty; local reviewer ID is not authentication. |
+| 6 — HITL and evaluation | Implemented; merged to `main` at the time; historical automated gates recorded | `build/phase-6-ui-evaluation` / `ea5a106` / `v0.1-phase6`; merge `ddf91eb` | The phase merge is present in history. Historical progress records tests, static checks, A–D synthetic inventory commands, and UI smoke. | No reviewed gold corpus; the historical Phase 6 runner reported inventory and no metrics; local reviewer ID is not authentication. Later 0.2 work adds a separate project runner. |
 
 The phase tags above are those found in Git. The orchestration mapping now identifies the latest existing tag for each phase; letter suffixes record sequential tagging attempts, with the highest suffix most current. No tags were moved or created. All phase command results below are historical records; they were not rerun during the Phase 7 documentation pass.
 
@@ -24,7 +37,7 @@ The phase tags above are those found in Git. The orchestration mapping now ident
 
 ## Phase decision and evidence log
 
-### Phase 0.2-C — local project workbench (working tree)
+### Phase 0.2-C — local project workbench (committed)
 
 - **Date:** 2026-11-20. Extended `src/ui/app.py` with local project setup, input inventory/parse, ledger validation/pairing, append-only full-contract annotation passes, tier profiles, family split drafting/freezing, explicit launch, operational review and validated calculation, results, verification, and source-free downloads. Workspace operations and run execution are in `src/ui/workspace.py` and `src/evaluation/project_runner.py`.
 - **Actual selectors:** editable local directory path with a recursive file inventory and editable local CSV/JSON file path. These are text/path selectors, not native OS pickers. Supported document types are PDF, HTML/HTM, and XLSX; ledger types are CSV and JSON. Unsupported folder entries remain visible. Access is limited to paths visible to the Streamlit process.
@@ -32,7 +45,7 @@ The phase tags above are those found in Git. The orchestration mapping now ident
 - **Evidence boundary:** no real source or ledger data was loaded and no provider was contacted. The synthetic PDF and ledger fixtures were used only by tests. Real model execution, the optional Docling path, population metrics, full citation/numeric adjudication, calculation/replay metrics from an evaluation run, and independent inter-annotator agreement remain unverified or `NA`/`NOT RUN`.
 - **Gate evidence (2026-11-20):** final focused tests are listed below. Coverage includes folder inventory and unsupported files, project creation outside Git, blocked three-tier AppTest launch and rerender without new runs, synthetic PDF/CSV intake, append-only annotation passes, owner-disposition purge preserving labels, and `NA` reporting paths.
 
-### Phase 0.2-D — reproducible reporting and closeout (working tree)
+### Phase 0.2-D — reproducible reporting features (committed; closeout pending)
 
 - **Implementation:** added source-free per-run report and Method/Results/Discussion generation, versioned writes that preserve edited files, exact-run comparison bundles, source hash verification, and `evaluate report|verify|compare` CLI commands. Report/verify `--help` and compare help were inspected; reports regenerate only from saved run artifacts.
 - **Retry decision:** primary/C/D retries are manual actions, limited to saved failed cases, pinned to the parent tier/profile/mode/split/skills, and capped at three attempts total. Held-out retry is blocked. A retry writes a new immutable run.

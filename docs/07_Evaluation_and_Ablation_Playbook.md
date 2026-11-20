@@ -7,7 +7,7 @@
 
 ## 1. Purpose and comparison design
 
-This playbook defines evaluation protocol, not evidence of a completed study. A local project workbench and saved-run reporting are available in the current working tree; consult [current CLI help](08_0.2_Evaluation_Build_Playbook.md#5-current-cli-and-ui-interface) and the [0.2 as-built draft](09_0.2_As_Built.md) for executable behavior and limits. Real-corpus scoring has not been run.
+This playbook defines evaluation protocol, not evidence of a completed study. A local project workbench and saved-run reporting are committed in current `main`; consult [current CLI help](08_0.2_Evaluation_Build_Playbook.md#5-current-cli-and-ui-interface) and the [0.2 as-built draft](09_0.2_As_Built.md) for executable behavior and limits. Project evaluation launch is currently through the UI; project `evaluate run` and `list` CLI commands are absent. Real-corpus scoring has not been run.
 
 The **primary comparison** runs the same production extraction/validation path on the same selected cases with three explicitly configured model profiles: `frontier_high`, `mid`, and `low`. The comparison is paired only when its saved run inputs are compatible; the current runner stores child metrics and compatibility status but does not calculate paired differences. The **A–D architecture ablation** remains secondary and requires one explicitly selected reference tier; there is no default tier. Config A remains research-only.
 
