@@ -1,0 +1,58 @@
+{
+  "$id": "urn:scope3:contracts:1.2.0:ComparisonManifest",
+  "additionalProperties": false,
+  "properties": {
+    "comparison_id": {
+      "minLength": 1,
+      "title": "Comparison Id",
+      "type": "string"
+    },
+    "comparison_sha256": {
+      "title": "Comparison Sha256",
+      "type": "string"
+    },
+    "contract_version": {
+      "default": "0.2.0",
+      "title": "Contract Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "run_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Run Ids",
+      "type": "array"
+    },
+    "run_manifest_hashes": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Run Manifest Hashes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "comparison_id",
+    "project_id",
+    "created_at",
+    "run_ids",
+    "run_manifest_hashes",
+    "comparison_sha256"
+  ],
+  "title": "ComparisonManifest",
+  "type": "object",
+  "x-schema-version": "1.2.0"
+}

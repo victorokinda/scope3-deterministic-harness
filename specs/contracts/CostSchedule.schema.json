@@ -1,0 +1,56 @@
+{
+  "$id": "urn:scope3:contracts:1.2.0:CostSchedule",
+  "additionalProperties": false,
+  "properties": {
+    "currency": {
+      "title": "Currency",
+      "type": "string"
+    },
+    "effective_date": {
+      "format": "date",
+      "title": "Effective Date",
+      "type": "string"
+    },
+    "input_per_million": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Input Per Million"
+    },
+    "output_per_million": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output Per Million"
+    },
+    "source_reference": {
+      "title": "Source Reference",
+      "type": "string"
+    },
+    "source_sha256": {
+      "title": "Source Sha256",
+      "type": "string"
+    }
+  },
+  "required": [
+    "source_reference",
+    "source_sha256",
+    "effective_date",
+    "currency"
+  ],
+  "title": "CostSchedule",
+  "type": "object",
+  "x-schema-version": "1.2.0"
+}

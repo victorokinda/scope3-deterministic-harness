@@ -18,6 +18,7 @@
 | B02-08 | Every run gets a machine-readable artifact bundle and Method, Results, and Discussion draft snippets. | Snippets are generated only from saved run data, use explicit `NA`/`NOT RUN` text when evidence is absent, and cite run artifacts. Comparison artifacts list exact constituent run IDs. |
 | B02-09 | External model processing is explicitly enabled per project before source content is sent. | Show provider/model routing before launch; capture the authorization setting and actual provider/model controls per run. |
 | B02-10 | Project-owner annotation with a delayed second pass remains the default study protocol; additional annotators are supported. | Record annotator count, pass history, and adjudication. Do not describe self-review as independent annotation. |
+| B02-11 | Evaluation records use immutable, versioned project/run/annotation/prediction/HITL/result contracts with explicit references and hashes. | Shared JSON Schema bundle 1.2.0 and evaluation object version 0.2.0; historical artifacts stay unchanged and migrate only through a separate evidence-preserving envelope. |
 
 ## Supersession and scope
 

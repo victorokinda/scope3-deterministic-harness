@@ -1,0 +1,54 @@
+{
+  "$id": "urn:scope3:contracts:1.2.0:RetentionPolicy",
+  "additionalProperties": false,
+  "properties": {
+    "access_control_description": {
+      "title": "Access Control Description",
+      "type": "string"
+    },
+    "export_source_bytes_by_default": {
+      "default": false,
+      "title": "Export Source Bytes By Default",
+      "type": "boolean"
+    },
+    "outside_git": {
+      "title": "Outside Git",
+      "type": "boolean"
+    },
+    "owner_disposition_required_before_purge": {
+      "title": "Owner Disposition Required Before Purge",
+      "type": "boolean"
+    },
+    "retain_while_replayable": {
+      "title": "Retain While Replayable",
+      "type": "boolean"
+    },
+    "retention_days": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Retention Days"
+    },
+    "workspace_uri": {
+      "title": "Workspace Uri",
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspace_uri",
+    "outside_git",
+    "access_control_description",
+    "retain_while_replayable",
+    "owner_disposition_required_before_purge"
+  ],
+  "title": "RetentionPolicy",
+  "type": "object",
+  "x-schema-version": "1.2.0"
+}

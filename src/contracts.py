@@ -19,6 +19,28 @@ from .models.calculation import (
     SpendBasedInput,
     ValidatedCalculationInput,
 )
+from .models.evaluation import (
+    AnnotationPass,
+    AnnotationRecord,
+    CapstoneArtifactReference,
+    ComparisonManifest,
+    CostSchedule,
+    DeterministicResultReference,
+    EvaluationError,
+    EvaluationProject,
+    EvaluationRunManifest,
+    ExternalProcessingAuthorization,
+    HeldOutScoringState,
+    MetricValue,
+    ModelPredictionRecord,
+    OperationalHITLDecision,
+    RetentionPolicy,
+    SourceRightsRecord,
+    SplitPermission,
+    StageOutput,
+    TierProfile,
+    TierRegistry,
+)
 from .models.extraction import (
     ConversionProperty,
     EPDExtractionResult,
@@ -29,7 +51,7 @@ from .models.extraction import (
     SourceCitation,
 )
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 MODELS: tuple[type[BaseModel], ...] = (
     ConversionProperty,
     LifecycleValue,
@@ -49,6 +71,26 @@ MODELS: tuple[type[BaseModel], ...] = (
     CalculationTrace,
     CalculationResult,
     ProjectResult,
+    EvaluationProject,
+    RetentionPolicy,
+    SourceRightsRecord,
+    ExternalProcessingAuthorization,
+    TierProfile,
+    TierRegistry,
+    SplitPermission,
+    AnnotationRecord,
+    AnnotationPass,
+    CostSchedule,
+    ModelPredictionRecord,
+    OperationalHITLDecision,
+    StageOutput,
+    EvaluationError,
+    MetricValue,
+    DeterministicResultReference,
+    EvaluationRunManifest,
+    HeldOutScoringState,
+    ComparisonManifest,
+    CapstoneArtifactReference,
 )
 
 

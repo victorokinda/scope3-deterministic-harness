@@ -12,6 +12,11 @@ This directory contains the selected build methodology, six normative contracts,
 8. [Research requirement traceability](RESEARCH_REQUIREMENTS_TRACEABILITY.md)
 9. [Phase 7 evaluation decisions](PHASE_7_EVALUATION_DECISIONS.md)
 10. [0.2 evaluation build decisions](PHASE_8_0_2_BUILD_DECISIONS.md)
+11. [Evaluation contract migration notes](EVALUATION_CONTRACT_MIGRATION.md)
+
+## Contract schema index
+
+Generated JSON Schemas live in `contracts/`. The shared schema bundle is **1.2.0**; evaluation records use object contract version **0.2.0**. Evaluation schemas: `EvaluationProject`, `RetentionPolicy`, `SourceRightsRecord`, `ExternalProcessingAuthorization`, `CostSchedule`, `TierProfile`, `TierRegistry`, `SplitPermission`, `AnnotationPass`, `AnnotationRecord`, `ModelPredictionRecord`, `OperationalHITLDecision`, `StageOutput`, `EvaluationError`, `MetricValue`, `DeterministicResultReference`, `EvaluationRunManifest`, `HeldOutScoringState`, `ComparisonManifest`, and `CapstoneArtifactReference`. `EvaluationRunManifest` is distinct from the legacy calculation `RunManifest`. Regenerate with `scope3-harness contracts build`; check exact parity with `scope3-harness contracts validate`. Do not alter old run artifacts to conform to new schemas.
 
 The ordered implementation build is Phases 0–6. After those phases, use the
 [Phase 7 evaluation readiness and execution prompt](prompts/phase_7_evaluation_readiness_and_execution.md)
