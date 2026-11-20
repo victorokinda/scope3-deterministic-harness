@@ -6,6 +6,149 @@
 
 **Authority:** `specs/SPEC_05_Evaluation_Ablation_and_Testing.md` and `specs/RESEARCH_REQUIREMENTS_TRACEABILITY.md` govern. Then apply versioned contracts and phase prompts, `docs/05_Architect_Orchestration_Playbook.md`, and the historical authoring guide `docs/prompts/task7.md`. Conflicts are explicitly escalated below.
 
+## Start here: the evaluation procedure
+
+This section is the operator's runbook. Follow it in order. Later sections explain the protocol, labels, metrics, and reporting rules in more depth.
+
+### Step 1 — Confirm what can run today
+
+From the repository root, install the supported development/runtime dependencies and run the offline checks:
+
+```sh
+uv sync --extra dev --extra ingestion --extra extraction --extra ui
+uv run scope3-harness contracts validate
+uv run scope3-harness calc fixture clean-a1-a3
+uv run scope3-harness extract fixture clean-a1-a3 --offline
+```
+
+Run the bundled pipeline, verify the manifest, and replay its stored calculation. Use a new `RUN_ID` each time; the local run store is immutable and rejects a reused ID:
+
+```sh
+RUN_ID="synthetic-smoke-$(date -u +%Y%m%d%H%M%S)"
+MANIFEST="/tmp/${RUN_ID}.json"
+
+uv run scope3-harness run --offline \
+  --case clean-a1-a3 \
+  --run-id "$RUN_ID" \
+  --output "$MANIFEST"
+uv run scope3-harness verify "$MANIFEST"
+uv run scope3-harness replay "$RUN_ID"
+```
+
+Expected: `state=CALCULATED`, then `manifest verified`, then handover/result hashes. The sample contains synthetic values only; its manifest is written to `/tmp` and its immutable run record to ignored `data/runs/`.
+
+Check all four evaluation configurations against the registered synthetic fixtures:
+
+```sh
+make ablation
+```
+
+This prints fixture inventory for A–D and `metrics: null`. It does not score extraction, invoke a remote model, or accept a real corpus. `uv run scope3-harness evaluate --offline --config D --split synthetic` is the single-configuration equivalent.
+
+### Step 2 — Create a protected evaluation workspace
+
+Choose a directory outside this Git checkout with access controls appropriate for source documents, labels, and ledger data. Replace the example path before running:
+
+```sh
+export SCOPE3_EVAL_DIR="/absolute/path/to/private/scope3-evaluation"
+mkdir -p "$SCOPE3_EVAL_DIR"/{raw_documents,ledger,candidates,labels,splits,predictions,runs,reports,eeio_factors}
+```
+
+Keep raw documents, real ledger rows, and held-out labels there. Do not copy them into `tests/fixtures/`, commit them, or put them in a broadly accessible temporary directory. Keep a minimized, non-sensitive source/rights manifest separate from raw files.
+
+### Step 3 — Ask a corpus-acquisition agent to source documents and factors
+
+Open a fresh coding/research agent at the repository root. Give it this prompt and the path you chose above. The instructions ask the agent to place candidate manifests under `candidates/`, raw documents under `raw_documents/`, ledger files under `ledger/`, and factor references/files under `eeio_factors/`:
+
+```text
+Read docs/prompts/agent_corpus_acquisition.md, docs/07_Evaluation_and_Ablation_Playbook.md,
+specs/SPEC_05_Evaluation_Ablation_and_Testing.md, and
+specs/PHASE_7_EVALUATION_DECISIONS.md. Carry out the sourcing and acquisition instructions
+for a 40-document candidate corpus. Prioritize clear open-use sources; use the documented
+public-access/unresolved-terms fallback only if the eligible open-use pool is below 40.
+Seek construction EPDs and IT equipment PCFs/PERs; do not set class or complexity quotas
+before reporting candidate availability. Save candidate manifests under
+<INSERT SCOPE3_EVAL_DIR>/candidates, raw source files under
+<INSERT SCOPE3_EVAL_DIR>/raw_documents, restricted ledger data under
+<INSERT SCOPE3_EVAL_DIR>/ledger, and EEIO factor files/citations under
+<INSERT SCOPE3_EVAL_DIR>/eeio_factors. Save no real files in Git. Seek authorized real ledger rows;
+if unavailable, prepare representative synthetic ledger rows labeled synthetic_ledger for
+KIE-only use. Source and document a credible U.S. or EU EEIO factor set for the exploratory
+spend comparison (use the U.S. if the ledger is synthetic or has no geography). Do not
+annotate, create gold labels, call models, score cases, or claim representativeness. Return
+the candidate register, rights/fallback counts and rationale, artifact hashes/storage map,
+ledger-pair status, EEIO factor citation and normalization assumptions, coverage summary,
+exclusions, and unresolved decisions. Do not put raw files or restricted data in Git.
+```
+
+Replace `<INSERT SCOPE3_EVAL_DIR>` with the actual path in the prompt. Review the report before accepting candidates. Confirm the fallback is used only when open-use candidates cannot reach 40; exclude any source with a known prohibition or requiring access-control bypass. The agent's public-source exception does not establish reuse rights or permit redistribution; retain the unresolved status in the report.
+
+If authorized real ledger rows are unavailable, ask the agent to prepare only synthetic representative rows. Those rows let the KIE cases carry a consistent quantity/unit context, but do not count as observed transactions and cannot support ledger-matching or procurement-workflow claims.
+
+### Step 4 — Approve the sample composition and freeze the candidate list
+
+Review the candidate inventory and exclusions. Set the final construction/IT and complexity counts from the candidates actually available, seeking both IT PCFs and PERs where suitable. Keep the total at 40 when possible; document any shortfall rather than filling it with unsupported cases. Freeze the case IDs, product-family IDs, document hashes, rights classes, ledger evidence class, and inclusion/exclusion reasons before opening labels to model development.
+
+Save a versioned `candidate_manifest.csv` in the protected workspace. At minimum include `case_id`, `document_id`, `document_sha256`, `document_class`, `product_family_id`, `source_uri`, `rights_status`, `ledger_evidence_class`, `include`, `exclusion_reason`, `complexity_tags`, and `manifest_version`. Values in source files and manifests must agree; a document family is the unit used to prevent split leakage.
+
+### Step 5 — Annotate the cases and record the manual baseline
+
+You are the sole annotator for this study. For each included document, use the label record in §2.4 as the field template. Preserve raw text, canonical mapping, citation location, expected route, expected calculation/typed exception, and critical-defect label. Mark unsupported values as unmapped/abstention; never substitute zero for MND, missing modules, or missing bridges.
+
+At the same time, perform the manual document-interpretation task in §2.5 and record active time for finding claims, mapping/classifying, unit/boundary decisions, and citations. Do not include ledger matching in this baseline.
+
+After a delay chosen and recorded in the annotation plan, make a second pass through every label without looking at any model prediction. Record first-pass and second-pass timestamps, changed fields, reasons, and final label version. This is a self-review, not independent annotation/adjudication; report it as such. Store labels in protected `labels/` and mark the split only after Step 6.
+
+The example schema is a proposed JSONL wrapper, not an implemented validator. Do not treat successful JSON parsing as semantic label validation. Before held-out scoring, the corpus-run implementation must validate these records against the approved schema and the source/citation/calculation contracts.
+
+### Step 6 — Assign and freeze development, validation, and held-out groups
+
+Group by `product_family_id`; every document from one family must remain in one split. Once candidate families and label workload are known, choose split counts and document the reason. There is no fixed ratio in this protocol. Create `split_manifest.csv` with `case_id`, `product_family_id`, `split`, `assignment_rule`, `split_version`, and manifest hash. Freeze this manifest before prompt, skill, model, or threshold tuning. Use development for implementation, validation for design choices, and held-out labels once for final reporting.
+
+### Step 7 — Select the pinned model and preregister the run
+
+After provider access is confirmed, select one model for A–D where each configuration permits, and record exact immutable IDs/versions and observed controls. The current `src/evaluation/model_matrix.yaml` is empty. Its expected shape is JSON (valid YAML) with A, B, C, and D entries containing `provider`, `model_id`, `model_version`, and optional `runtime`. Do not use `latest`; do not claim that temperature zero or a seed makes remote inference deterministic.
+
+Before any real scoring, freeze a run plan containing: candidate and split manifest hashes; label/annotation version; code commit and lockfile; schema, skill, prompt, parser, rubric, model-matrix, and analysis-plan hashes; Config A–D definitions; cache policy; repeat count for calculator replay; metrics/comparators; exclusions; manual timing procedure; and exploratory vs preregistered analyses. The plan must state that KIE is primary, that synthetic-ledger cases are KIE-only, and that the EEIO comparison is exploratory.
+
+### Step 8 — Close the implementation gap before real scoring
+
+**The current checkout cannot execute Steps 9–10 on a real corpus.** `src/evaluation/dataset.py` accepts only the `synthetic` split, the runner emits no scores, the model matrix is empty, and the CLI has no corpus, repeat, annotation, or report-output option. Do not try to pass a real path to `--split`; it will be refused. Do not invent a command.
+
+When ready to authorize implementation, give a coding agent this task prompt:
+
+```text
+Read the approved SPEC_05 v1.3, specs/PHASE_7_EVALUATION_DECISIONS.md,
+docs/07_Evaluation_and_Ablation_Playbook.md, src/evaluation/, src/cli.py,
+and the relevant models/contracts/tests. First report an implementation plan and list any
+contract conflicts. Implement the smallest reviewed corpus-evaluation path that loads the
+frozen candidate/split/label manifests, executes Config A-D on the same cases, preserves
+automatic and reviewed outputs separately, records per-stage events/timing and immutable
+run metadata, joins labels only for permitted splits, writes prediction and metric artifacts,
+and regenerates reports from those saved artifacts. Enforce family-level split isolation,
+held-out one-time scoring, pinned model-matrix validation, cache isolation, synthetic-ledger
+labeling, and the rights-status distinctions in the approved decision record. Keep Config A
+research-only. Do not weaken contracts or fabricate labels/results. Add tests using synthetic
+fixtures only. Do not make live model calls or access the real corpus during implementation.
+After implementation, document the exact CLI help and commands, output schema, limitations,
+and evidence required before a separately authorized real run. Stop for Architect review
+before changing normative semantics or running real data.
+```
+
+After the implementation is reviewed, update this playbook with the **actual** CLI usage shown by `uv run scope3-harness <new-command> --help`. Until then, the scoring command and artifact schema are implementation work, not runnable instructions.
+
+### Step 9 — Run synthetic integration first, then pass the real-data gates
+
+After the corpus runner is implemented, use only synthetic fixtures to verify all A–D paths, failure handling, cache separation, split checks, metric regeneration, lineage verification, and report generation. Run the exact tests and commands documented by that implementation's reviewed phase prompt.
+
+Before a real held-out run, complete every applicable gate in §1 and Section 4 of the orchestration playbook. A gate is not a pass because code or a prompt exists; attach command output, artifact hashes, rights/source register, annotations and second-pass log, frozen split, provider controls, replay evidence, and operational review. If a gate is blocked, stop real scoring and record the owner/action.
+
+### Step 10 — Score once, regenerate outputs, and write the report
+
+Run development and validation only for permitted implementation/tuning. Freeze the final candidate code, model matrix, analysis plan, and run metadata. Open held-out labels once and generate all metrics from saved predictions, labels, and metadata. Keep automatic-only results, human-corrected results, abstentions, synthetic-ledger cases, and unresolved-rights fallback cases distinguishable. Report intervals, denominators, exclusions, failures, deviations, negative findings, and limitations. Never present synthetic output as benchmark evidence or a reviewer-approved abstention as automatic success.
+
+The remaining sections define the gates, labels, metrics, stress tests, assurance review, and publication artifacts used in these steps.
+
 ## 1. Readiness and entry criteria
 
 Playbook authorship, offline synthetic fixture inventory, and real-corpus scoring are separate activities. The current command `uv run scope3-harness evaluate --offline --config D --split synthetic` lists synthetic fixtures and reports `metrics: null`. It is not a scored smoke benchmark. The loader rejects real splits, and the evaluation runner refuses non-synthetic data. Real-corpus scoring requires all applicable gates below to pass and a corpus-scoring implementation to be reviewed. `BLOCKED` means a prerequisite is absent; `NOT RUN` means it has not been checked. Neither is a pass.
@@ -15,7 +158,7 @@ The statuses below are the documentation-time assessment. “Architect” is own
 | # | Gate | Status | Evidence/artifact needed | Current evidence and owner/action |
 |---|---|---|---|---|
 | 1 | Freeze scope and contracts | BLOCKED | Signed run plan with SPEC/schema/skill/prompt/rubric/config versions and approved deviations | SPEC_05 v1.3 and code versions exist, but no frozen run manifest. Exact corpus counts by class/complexity remain to be proposed after discovery and frozen before selection. |
-| 2 | Reproducible environment | BLOCKED | Commit, lockfile hash, Python/runtime, parser/config and dependency versions | `pyproject.toml`/`uv.lock` exist; Python 3.11.18 and `.venv` were present, but `uv` was absent from PATH. No run freeze. Architect supplies/records reproducible invocation. |
+| 2 | Reproducible environment | BLOCKED | Commit, lockfile hash, Python/runtime, parser/config and dependency versions | In this checkout, `uv 0.13.9` and Python 3.11.18 are available; `pyproject.toml` and `uv.lock` are present. No study run has frozen their hashes, parser config, or runtime metadata. |
 | 3 | Provider controls recorded honestly | BLOCKED | Config A–D provider/model IDs and supported inference controls per run | `src/evaluation/model_matrix.yaml` is empty. `.env.example` is not evidence of observed provider controls. Architect approves matrix before any remote calls. |
 | 4 | Deterministic divide holds | NOT RUN | Architecture guard result, calculator dependency boundary, Decimal/runtime metadata | Source and `tests/arch/test_deterministic_divide.py` exist; no guard was run for this documentation task. Architect records result in a future run. |
 | 5 | Repeat/replay evidence | NOT RUN | Identical validated handover repeats, canonical result/hash equality, manifest verify/replay and tamper cases | Source and historical progress statements exist; no fresh command output is recorded here. Architect collects exact evidence. |
@@ -127,7 +270,7 @@ uv run scope3-harness calc fixture clean-a1-a3
 uv run scope3-harness extract fixture clean-a1-a3 --offline
 ```
 
-Only the `evaluate` help options were inspected directly: required `--config`, optional `--offline`, `--split` default `synthetic`. The source confirms no `--repeat`, corpus path, corpus split, or report-output argument. Do not issue the commands above as evidence of execution in this review. For offline fixtures, use `make ablation` or the single synthetic evaluate command after dependencies are available; both are inventory/smoke behavior and produce no metrics. `make ui` launches Streamlit and needs the `ui` extra; `ui-smoke` needs that extra as well. Config A–D model-backed calls must not be attempted with the current empty matrix.
+CLI help and source were inspected in this checkout. `evaluate` requires `--config`; `--offline` is available; `--split` defaults to `synthetic`. `run` requires `--offline`, `--case`, `--run-id`, and `--output`; `verify` takes a manifest path; `replay` takes a run ID. The source confirms no `--repeat`, corpus path, real corpus split, or report-output argument. The Step 1 examples are synthetic-only and are not benchmark evidence. `make ui` launches Streamlit and needs the `ui` extra; `ui-smoke` needs that extra as well. Config A–D model-backed calls must not be attempted with the current empty matrix.
 
 Real scoring requires new reviewed implementation: a dataset/manifest loader for approved real splits, staged execution orchestration, immutable predictions/events, a scorer that joins frozen labels, and report generation. Do not invent a CLI flag before that interface exists and is verified.
 
@@ -210,7 +353,7 @@ For every report, complete:
 ```text
 Evidence class (synthetic / real held-out / mixed):
 Corpus counts and construction/IT composition; format, language, method, geography:
-Source rights, provenance, minimization and adjudication status:
+Source rights, provenance and minimization; annotation and second-pass review status:
 Split assignment and independent sampling unit:
 Models/providers, immutable IDs, observed controls and mutable-backend limits:
 Configs/run IDs, code/lock/schema/skill/prompt/rubric hashes:

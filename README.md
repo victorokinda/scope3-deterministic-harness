@@ -1,82 +1,157 @@
 # Scope 3 Deterministic Divide Harness
 
-A specification-driven Python workbench for calculating and evidencing purchased-product Scope 3 emissions for datacenter construction and IT equipment. It starts from procurement ledger activity and supporting product documentation, extracts claims with evidence and climate-reasoning skills, routes unresolved issues to human review, and calculates approved line emissions in a deterministic calculator.
+## What problem this project addresses
 
-Phases 1–6 are merged to `main` and implemented in the checkout. The Phase 0 commit/tag exists, but is not an ancestor of current history; its contracts must be reconciled with the later implementation. Some phase gate outputs/sign-offs remain undocumented. The repository includes ingestion, extraction, verification and triage, deterministic calculation, pipeline lineage, a local HITL workbench, and an offline synthetic evaluation runner. The synthetic runner reports fixture inventory and `metrics: null`; it is not a benchmark. There is no reviewed real EPD/PCF gold corpus and the model matrix is empty. See [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for evidence and open items.
+Construction product declarations and IT equipment product reports describe emissions in different formats, units, lifecycle boundaries, product variants, and scenarios. A procurement ledger usually describes what was purchased in yet another format. Turning those sources into a Scope 3 estimate requires a person to locate evidence, decide whether the product matches, interpret the reported unit and boundary, reconcile quantities, calculate emissions, and retain an audit trail.
 
-## Why this is a separate repository
+This project is a local Python workbench for that process. It is designed to reduce repetitive document review while making unsupported claims and calculations visible. It is an evaluation prototype and accounting aid, not an autonomous verifier or assurance opinion.
 
-This repository lives at scope3-deterministic-harness/ within the capstone workspace and has its own Git history. The parent workspace's analysis/ directory contains the separate KII analysis and is not part of this repository. The workspace backup directory bkp/ is also excluded. This keeps the MVP and KII work separate in scope, dependencies, data controls, and release history.
+## How the system works
 
-## Architecture
+The core design is the **Deterministic Divide**: language models can locate and classify source claims, but the approved calculation is performed by versioned Python code using validated inputs, decimal arithmetic, and dimensional checks.
 
 ```mermaid
 flowchart LR
-    L[Procurement ledger] --> I[Ingestion and evidence]
-    D[EPD / PCF / product documents] --> I
-    I --> K[KIE and climate skills]
-    K --> V[Verification and HITL triage]
-    V -->|approved typed handover| C[Deterministic calculator]
-    C --> R[Line and category results]
-    I --> A[Append-only lineage]
+    L[Procurement ledger] --> I[Ingest and hash]
+    D[EPD / PCF / PER] --> I
+    I --> P[Parse pages, tables, citations]
+    P --> K[Extract claims with evidence]
+    K --> V[Validate, judge, route]
+    V -->|clear and supported| C[Deterministic calculator]
+    V -->|ambiguous or unsupported| H[Human review]
+    H -->|new versioned decision| V
+    C --> R[Result and calculation trace]
+    I --> A[Append-only run lineage]
     K --> A
     V --> A
+    H --> A
     C --> A
-    R --> U[Auditor workbench and evaluation]
 ```
 
-All stages append to audit lineage. Evaluation and the auditor workbench operate across the runtime stages. Model/KIE code extracts and maps evidence but never performs arithmetic or unit conversion. src/calculator/ accepts validated, explicitly selected data and uses Decimal arithmetic with dimensional validation. An AST test in tests/arch/ guards the calculator against direct LLM imports and network calls.
+In practice, the pipeline hashes and parses source documents and ledger rows; extracts product, unit, indicator, lifecycle, boundary, scenario, and bridge claims with citations; validates those claims; and routes hard failures or ambiguity to review. Only an eligible, typed handover reaches the calculator. Each material decision and calculation is recorded in a run manifest for verification and replay.
 
-**Calculation policy:** procurement lines can use supplier-specific product factors, average-data factors, or spend-based factors as appropriate. Different methods across distinct ledger activities form a mixed-method portfolio; GHG Protocol's “hybrid method” is reserved for combining supplier-specific and secondary components within one product calculation. Results are summed only for non-overlapping activity quantities with compatible category boundaries and GWP basis. See specs/SPEC_03_Deterministic_Calculator_and_Scripts.md.
+The calculator does not receive an LLM client and must not depend on network access. Missing or unsupported physical bridges remain exceptions or abstentions; the system must not invent a density or convert between incompatible dimensions.
 
-## Repository map
+## Current status
 
-- specs/ — SPEC_00 through SPEC_05, research traceability, methodology, and contract-change protocol.
-- specs/prompts/ — standalone build prompts for Phases 0–6 and the Phase 7 evaluation-readiness/evaluation prompt.
-- docs/ — literature catalog, phased roadmap, stakeholder report-back dossier, proposal, GHG Protocol guidance, Task 7 guide, evaluation playbook, and corpus acquisition-agent instructions.
-- docs/05_Architect_Orchestration_Playbook.md — Architect's phase-by-phase SDD build desk manual.
-- src/ — implemented Python packages for calculation, ingestion, extraction, verification, pipeline, lineage, UI, and synthetic evaluation.
-- tests/ — architecture guard, synthetic fixtures, and unit/integration tests.
-- data/ — documented locations for source files, ledgers, cache, ground truth, and manifests. Operational or personal data is not checked in by default.
+Phases 1–6 are merged to `main` and implemented. The Phase 0 tag exists, but its commit is not in current `main` history; see [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for the phase evidence and open items.
 
-For evaluation planning, follow the [evaluation playbook](docs/07_Evaluation_and_Ablation_Playbook.md), [Phase 7 study decisions](specs/PHASE_7_EVALUATION_DECISIONS.md), [corpus acquisition instructions](docs/prompts/agent_corpus_acquisition.md), and [Phase 7 readiness prompt](specs/prompts/phase_7_evaluation_readiness_and_execution.md). Task 7's source request and its as-built constraints are preserved at [docs/prompts/task7.md](docs/prompts/task7.md). Normative contracts and traceability are indexed in [specs/README.md](specs/README.md).
+You can run offline synthetic calculator, extraction, pipeline, UI, and evaluation-plumbing examples. These examples establish that interfaces and local workflow work; they do not measure extraction accuracy or real-world performance. There is no reviewed real EPD/PCF corpus, the evaluation model matrix is empty, and the evaluation command does not score real cases. The current evaluation runner lists synthetic fixtures and returns `metrics: null`.
 
-## Getting started
+## Get started
 
-Requirements: Python 3.11–3.13 and [uv](https://docs.astral.sh/uv/). Install `uv`, then run from the repository root:
+### Requirements and installation
+
+- Python `>=3.11,<3.14` (the project declares Python 3.11–3.13).
+- [`uv`](https://docs.astral.sh/uv/).
+- Git and a shell at the repository root.
+
+Install the core project and the extras used for development, native PDF/XLSX ingestion, the optional extraction adapter, and the Streamlit UI:
 
 ```sh
 uv sync --extra dev --extra ingestion --extra extraction --extra ui
-uv run scope3-harness --help
-uv run scope3-harness contracts validate
-uv run scope3-harness evaluate --config D --offline --split synthetic
 ```
 
-The synthetic evaluation command reports fixture inventory and `metrics: null`; it is not real-corpus evidence. Offline commands need no credentials. `evaluate` currently refuses non-synthetic splits and has no corpus-scoring command. For optional provider-backed extraction, copy `.env.example` to `.env` and configure supported provider settings. Never commit `.env`, secrets, raw restricted documents, or credentials. The model matrix at `src/evaluation/model_matrix.yaml` is intentionally empty; model-backed evaluation fails closed until immutable IDs are configured. The `extraction` extra enables the OpenAI/Instructor adapter; `ui` enables Streamlit; `ingestion` provides native PDF and XLSX adapters; `docling` enables the optional local OCR/layout adapter. `make setup` installs all extras, including Docling.
-
-## Development commands
-
-- `make setup` — `uv sync --all-extras`
-- `make lint` — Ruff checks and format validation
-- `make typecheck` — strict mypy
-- `make test` — pytest suite
-- `make test-arch` — deterministic-divide AST guard
-- `make ui` — launch the Streamlit workbench (requires the `ui` extra)
-- `make ablation` — run offline Config A–D synthetic fixture inventory; no benchmark metrics are emitted
-
-Other useful commands:
+If local OCR/layout parsing through Docling is needed, install all extras instead:
 
 ```sh
-make test-arch
-make lint
-make typecheck
-make test
-uv run scope3-harness ui-smoke
-uv run scope3-harness extract fixture clean-a1-a3 --offline
-uv run scope3-harness run --help
-uv run scope3-harness replay --help
+uv sync --all-extras
 ```
 
-The Docling adapter has not been runtime-exercised according to the progress record. No reviewed real benchmark corpus, real procurement ledger, frozen split manifest, or empirical manual baseline is present. Phase 7 documentation does not authorize real scoring; see [BUILD_PROGRESS.md](BUILD_PROGRESS.md), [specs/README.md](specs/README.md), and the [SPEC contracts](specs/).
+Validate the checked-in contracts and see the available CLI commands:
 
-See CLAUDE.md, .cursorrules, and specs/README.md before changing architecture or calculation behavior.
+```sh
+uv run scope3-harness contracts validate
+uv run scope3-harness --help
+```
+
+### Run the synthetic pipeline end to end
+
+These commands use a bundled synthetic case. They make no model or network calls. Use a new run ID each time because run records are immutable and IDs cannot be overwritten.
+
+```sh
+RUN_ID="synthetic-smoke-$(date -u +%Y%m%d%H%M%S)"
+MANIFEST="/tmp/${RUN_ID}.json"
+
+uv run scope3-harness calc fixture clean-a1-a3
+uv run scope3-harness extract fixture clean-a1-a3 --offline
+uv run scope3-harness run --offline \
+  --case clean-a1-a3 \
+  --run-id "$RUN_ID" \
+  --output "$MANIFEST"
+uv run scope3-harness verify "$MANIFEST"
+uv run scope3-harness replay "$RUN_ID"
+```
+
+The pipeline command should report `state=CALCULATED`; verification should report `manifest verified`; replay should print the stored handover hash and a result hash. The run is also saved under ignored `data/runs/`. The manifest above is written to `/tmp`. Both contain synthetic data only.
+
+To inspect the evaluation plumbing, run one configuration or all four:
+
+```sh
+uv run scope3-harness evaluate --offline --config D --split synthetic
+make ablation
+```
+
+Expect fixture inventory and `metrics: null`. These commands do not run a benchmark.
+
+### Open the local review workbench
+
+For a headless launch check:
+
+```sh
+uv run scope3-harness ui-smoke
+```
+
+To launch the interactive local workbench:
+
+```sh
+make ui
+```
+
+The `ui` extra is required. Reviewer IDs in this local prototype provide event attribution; they are not authenticated identities or access controls.
+
+## Optional provider configuration
+
+Offline commands need no credentials. `.env.example` documents optional provider variables. If you later configure a provider, copy the example to `.env`, fill only settings supported by that provider, and keep `.env` and credentials out of Git and logs:
+
+```sh
+cp .env.example .env
+```
+
+The extraction package has an OpenAI/Instructor adapter, but the bundled CLI fixtures use a mock. The A–D matrix in `src/evaluation/model_matrix.yaml` is empty, and there is no real-corpus model-run command. Do not infer that setting `.env` enables a real evaluation run. Model IDs and controls must be pinned and recorded before a future approved run.
+
+## Common development commands
+
+| Task | Command |
+|---|---|
+| Install every optional extra | `make setup` |
+| Lint and format check | `make lint` |
+| Type check | `make typecheck` |
+| Run test suite | `make test` |
+| Check deterministic-divide architecture guard | `make test-arch` |
+| Run A–D synthetic evaluation inventory | `make ablation` |
+| Run interactive UI | `make ui` |
+
+The optional Docling parser has not been runtime-exercised according to the current progress record. A real-data parser or model evaluation has not been run.
+
+## Repository map and data handling
+
+| Location | What belongs there |
+|---|---|
+| `specs/` | Normative contracts, traceability, schemas, and Phase 7 study decisions. Start with [specs/README.md](specs/README.md). |
+| `specs/prompts/` | Phase implementation prompts, including Phase 7 readiness instructions. |
+| `docs/` | Project background, architecture/orchestration guides, evaluation playbook, and corpus-agent instructions. |
+| `src/` | Runtime code: ingestion, extraction, verification, triage, calculator, pipeline, lineage, UI, and evaluation plumbing. |
+| `tests/` | Unit, integration, property, architecture-guard tests, and labeled synthetic fixtures. |
+| `data/raw_epds/` | Local source-document area; keep raw/restricted documents out of Git unless separately approved. |
+| `data/procurement_ledgers/` | Local ledger area; minimize and protect supplier or project data. |
+| `data/ground_truth/` | Local annotation/label area; access-control real labels and preserve their version history. |
+| `data/parsed_cache/` | Parser artifacts; cache identity depends on source and parser configuration. |
+| `data/audit_manifests/` | Manifests or review artifacts; do not place credentials or unrestricted personal/supplier data here. |
+| `data/runs/` | Local immutable pipeline runs; ignored by Git. |
+
+The repository ignores local data by default. Before using real documents, follow the [corpus acquisition instructions](docs/prompts/agent_corpus_acquisition.md) and [Phase 7 study decisions](specs/PHASE_7_EVALUATION_DECISIONS.md). Raw files, provider credentials, and unminimized ledger rows should not be committed.
+
+## Evaluation: where to start
+
+Read the [step-by-step evaluation playbook](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. It explains what you can run now, how to direct a corpus-acquisition agent, how to annotate and freeze a corpus, and which implementation work must happen before real scoring. The [Phase 7 prompt](specs/prompts/phase_7_evaluation_readiness_and_execution.md) and [BUILD_PROGRESS.md](BUILD_PROGRESS.md) record the current boundaries and readiness evidence.
