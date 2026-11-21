@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Protocol
 
 from ..calculator.engine import calculate_project
@@ -54,13 +55,20 @@ class RunInput:
     reviewer_resolution: dict[str, Any] | None = None
     reviewer_extraction: dict[str, Any] | None = None
     reviewer_handover: ValidatedCalculationInput | None = None
+    expected_source_sha256: str | None = None
+    calculation_optional: bool = False
+    route_threshold: Decimal = Decimal("0.90")
 
 
 class PipelineServices(Protocol):
     def parse(self, run_input: RunInput) -> Any: ...
     def extract(self, run_input: RunInput, parsed: Any) -> dict[str, Any]: ...
     def judge(
-        self, extraction: dict[str, Any], facts: dict[str, bool], required_fields: tuple[str, ...]
+        self,
+        extraction: dict[str, Any],
+        facts: dict[str, bool],
+        required_fields: tuple[str, ...],
+        expected_source_sha256: str | None,
     ) -> Any: ...
     def calculate(self, handover: ValidatedCalculationInput) -> ProjectResult: ...
     def persist(self, run_id: str, manifest: dict[str, Any]) -> None: ...
@@ -72,9 +80,14 @@ class DefaultServices:
     extract: Callable[[RunInput, Any], dict[str, Any]] = lambda run_input, parsed: (
         run_input.extraction
     )
-    judge: Callable[[dict[str, Any], dict[str, bool], tuple[str, ...]], Any] = (
-        lambda extraction, facts, required: judge_extraction(
-            extraction, context=ValidationContext(facts=facts, required_fields=required)
+    judge: Callable[[dict[str, Any], dict[str, bool], tuple[str, ...], str | None], Any] = (
+        lambda extraction, facts, required, expected_sha: judge_extraction(
+            extraction,
+            context=ValidationContext(
+                facts=facts,
+                required_fields=required,
+                expected_document_sha256=expected_sha,
+            ),
         )
     )
     calculate: Callable[[ValidatedCalculationInput], ProjectResult] = calculate_project
@@ -92,7 +105,7 @@ class RunResult:
 
 
 def run_case(input: RunInput, services: PipelineServices | None = None) -> RunResult:
-    services = services or DefaultServices()
+    active_services: PipelineServices = services if services is not None else DefaultServices()
     events: list[LineageEvent] = []
     failures: list[dict[str, Any]] = []
     result: ProjectResult | None = None
@@ -129,7 +142,7 @@ def run_case(input: RunInput, services: PipelineServices | None = None) -> RunRe
         prior_id, prior_hash = item.event_id, item.new_state_hash
 
     try:
-        parsed = services.parse(input)
+        parsed = active_services.parse(input)
         event(
             "source_parse",
             "Offline parser stage completed.",
@@ -141,14 +154,19 @@ def run_case(input: RunInput, services: PipelineServices | None = None) -> RunRe
                 else None,
             },
         )
-        extraction = services.extract(input, parsed)
+        extraction = active_services.extract(input, parsed)
         event(
             "extraction",
             "Extraction output retained with source references.",
             {"raw_extraction": _safe_payload(extraction)},
         )
-        judged = services.judge(extraction, input.facts, input.required_fields)
-        decision = route_case(judged.rubric, judged.validation)
+        judged = active_services.judge(
+            extraction,
+            input.facts,
+            input.required_fields,
+            input.expected_source_sha256,
+        )
+        decision = route_case(judged.rubric, judged.validation, threshold=input.route_threshold)
         state = transition(TriageState.NEW, TriageState(decision.state)).state
         event(
             "validation_judge",
@@ -198,8 +216,15 @@ def run_case(input: RunInput, services: PipelineServices | None = None) -> RunRe
                 actor_id=str(resolution["actor_id"]),
             )
             handover = input.reviewer_handover
-            reviewed = services.judge(input.reviewer_extraction, input.facts, input.required_fields)
-            decision = route_case(reviewed.rubric, reviewed.validation)
+            reviewed = active_services.judge(
+                input.reviewer_extraction,
+                input.facts,
+                input.required_fields,
+                input.expected_source_sha256,
+            )
+            decision = route_case(
+                reviewed.rubric, reviewed.validation, threshold=input.route_threshold
+            )
             event(
                 "review_revalidation",
                 decision.reason_code,
@@ -216,36 +241,46 @@ def run_case(input: RunInput, services: PipelineServices | None = None) -> RunRe
                 state = transition(state, TriageState.BLOCKED).state
         if decision.calculation_allowed:
             if handover is None:
-                raise ValueError("validated case has no calculation handover")
-            for activity in handover.activities:
+                if input.calculation_optional:
+                    event(
+                        "calculation_not_run",
+                        "No approved validated handover was registered for this evaluation case.",
+                        {"state": state.value, "calculation_status": "NOT RUN"},
+                        reason="NO_VALIDATED_HANDOVER",
+                    )
+                    handover = None
+                else:
+                    raise ValueError("validated case has no calculation handover")
+            if handover is not None:
+                for activity in handover.activities:
+                    event(
+                        "handover_decision",
+                        activity.method_rationale or "Validated handover decision.",
+                        {
+                            "ledger_row_id": activity.ledger_row_id,
+                            "scope_category": str(activity.scope_category),
+                            "method": str(activity.calculation_method),
+                            "reporting_year": activity.reporting_year,
+                            "selected_metric": activity.selected_metric.model_dump(mode="json")
+                            if activity.selected_metric
+                            else None,
+                            "bridges": list(activity.bridge_property_ids),
+                            "reviewer_events": list(activity.reviewer_decision_event_ids),
+                        },
+                        reason="VALIDATED_HANDOVER",
+                    )
+                result = active_services.calculate(handover)
+                state = transition(
+                    state,
+                    TriageState.CALCULATED,
+                    revalidated=state == TriageState.REVIEWED_APPROVED,
+                ).state
                 event(
-                    "handover_decision",
-                    activity.method_rationale or "Validated handover decision.",
-                    {
-                        "ledger_row_id": activity.ledger_row_id,
-                        "scope_category": str(activity.scope_category),
-                        "method": str(activity.calculation_method),
-                        "reporting_year": activity.reporting_year,
-                        "selected_metric": activity.selected_metric.model_dump(mode="json")
-                        if activity.selected_metric
-                        else None,
-                        "bridges": list(activity.bridge_property_ids),
-                        "reviewer_events": list(activity.reviewer_decision_event_ids),
-                    },
-                    reason="VALIDATED_HANDOVER",
+                    "calculation",
+                    "Deterministic calculator completed from validated handover.",
+                    {"result": result.model_dump(mode="json")},
+                    reason="CALCULATION_COMPLETE",
                 )
-            result = services.calculate(handover)
-            state = transition(
-                state,
-                TriageState.CALCULATED,
-                revalidated=state == TriageState.REVIEWED_APPROVED,
-            ).state
-            event(
-                "calculation",
-                "Deterministic calculator completed from validated handover.",
-                {"result": result.model_dump(mode="json")},
-                reason="CALCULATION_COMPLETE",
-            )
         else:
             event(
                 "abstention",
@@ -283,7 +318,7 @@ def run_case(input: RunInput, services: PipelineServices | None = None) -> RunRe
         source_hashes=list(input.source_hashes),
     )
     try:
-        services.persist(input.run_id, manifest)
+        active_services.persist(input.run_id, manifest)
     except Exception as exc:
         failures.append({"type": type(exc).__name__, "message": "run persistence failed"})
         raise

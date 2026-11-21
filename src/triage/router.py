@@ -10,16 +10,21 @@ from ..models.lineage import DecisionEvent
 from ..models.verification import RubricScore, TransitionEvent, TriageDecision, ValidationReport
 
 
-def route_case(score: RubricScore, validation: ValidationReport) -> TriageDecision:
+def route_case(
+    score: RubricScore,
+    validation: ValidationReport,
+    *,
+    threshold: Decimal = Decimal("0.90"),
+) -> TriageDecision:
     failures = tuple(
         check.check_id for check in validation.checks if check.hard_gate and not check.passed
     )
-    allowed = score.theta >= Decimal("0.90") and validation.calculation_allowed
+    allowed = score.theta >= threshold and validation.calculation_allowed
     if failures:
         state, reason = TriageState.BLOCKED, "HARD_VALIDATION_FAILURE"
     elif validation.ambiguities:
         state, reason = TriageState.NEEDS_REVIEW, "UNRESOLVED_AMBIGUITY"
-    elif score.theta < Decimal("0.90"):
+    elif score.theta < threshold:
         state, reason = TriageState.NEEDS_REVIEW, "BELOW_ENGINEERING_THRESHOLD"
     else:
         state, reason = TriageState.AUTO_PASSED, "GATES_PASSED"

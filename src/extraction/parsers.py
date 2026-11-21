@@ -30,6 +30,7 @@ class ExtractionRequest:
     profile: dict[str, Any]
     skill: dict[str, Any]
     model: dict[str, Any]
+    repair_instruction: str | None = None
 
 
 class ExtractionPayload(StrictModel):
@@ -55,6 +56,7 @@ def build_extraction_request(
     profile: ExtractionProfile,
     skill: ClimateSkill,
     model_config: ModelConfig,
+    repair_instruction: str | None = None,
 ) -> ExtractionRequest:
     return ExtractionRequest(
         document=document.to_dict(),
@@ -67,6 +69,7 @@ def build_extraction_request(
             "temperature": "0",
             "seed": model_config.seed,
         },
+        repair_instruction=repair_instruction,
     )
 
 

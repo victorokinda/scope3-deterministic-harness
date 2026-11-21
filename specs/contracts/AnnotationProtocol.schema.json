@@ -1,0 +1,24 @@
+{
+  "$id": "urn:scope3:contracts:1.5.0:AnnotationProtocol",
+  "additionalProperties": false,
+  "properties": {
+    "require_independent_annotator": {
+      "default": false,
+      "title": "Require Independent Annotator",
+      "type": "boolean"
+    },
+    "required_pass_numbers": {
+      "default": [
+        1
+      ],
+      "items": {
+        "type": "integer"
+      },
+      "title": "Required Pass Numbers",
+      "type": "array"
+    }
+  },
+  "title": "AnnotationProtocol",
+  "type": "object",
+  "x-schema-version": "1.5.0"
+}

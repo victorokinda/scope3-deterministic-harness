@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.4.0:SelectedMetric",
+  "$id": "urn:scope3:contracts:1.5.0:SelectedMetric",
   "additionalProperties": false,
   "properties": {
     "boundary_canonical": {
@@ -86,5 +86,5 @@
   ],
   "title": "SelectedMetric",
   "type": "object",
-  "x-schema-version": "1.4.0"
+  "x-schema-version": "1.5.0"
 }

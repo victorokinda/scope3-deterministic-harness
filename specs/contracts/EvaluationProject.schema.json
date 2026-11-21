@@ -11,6 +11,28 @@
       "title": "AccessBasis",
       "type": "string"
     },
+    "AnnotationProtocol": {
+      "additionalProperties": false,
+      "properties": {
+        "require_independent_annotator": {
+          "default": false,
+          "title": "Require Independent Annotator",
+          "type": "boolean"
+        },
+        "required_pass_numbers": {
+          "default": [
+            1
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Required Pass Numbers",
+          "type": "array"
+        }
+      },
+      "title": "AnnotationProtocol",
+      "type": "object"
+    },
     "ExternalProcessingAuthorization": {
       "additionalProperties": false,
       "properties": {
@@ -203,7 +225,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:scope3:contracts:1.4.0:EvaluationProject",
+  "$id": "urn:scope3:contracts:1.5.0:EvaluationProject",
   "additionalProperties": false,
   "properties": {
     "ablation_reference_tier": {
@@ -217,6 +239,9 @@
       ],
       "default": null,
       "title": "Ablation Reference Tier"
+    },
+    "annotation_protocol": {
+      "$ref": "#/$defs/AnnotationProtocol"
     },
     "complexity_classes": {
       "default": [],
@@ -239,7 +264,7 @@
       "title": "Complexity Taxonomy Version"
     },
     "contract_version": {
-      "default": "0.2.0",
+      "default": "0.2.1",
       "title": "Contract Version",
       "type": "string"
     },
@@ -293,5 +318,5 @@
   ],
   "title": "EvaluationProject",
   "type": "object",
-  "x-schema-version": "1.4.0"
+  "x-schema-version": "1.5.0"
 }

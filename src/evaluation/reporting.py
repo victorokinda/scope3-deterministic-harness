@@ -275,6 +275,39 @@ def verify_run_artifacts(run_dir: Path) -> dict[str, Any]:
                     else "mismatch",
                 }
             )
+    cache_checks = []
+    cache_hashes = manifest.get("cache_hashes", {})
+    if isinstance(cache_hashes, dict):
+        project_root = run_dir.parent.parent
+        for reference, expected in sorted(cache_hashes.items()):
+            path = (project_root / str(reference)).resolve()
+            exists = path.is_file()
+            actual = _hash_file(path) if exists else None
+            cache_checks.append(
+                {
+                    "reference": str(reference),
+                    "expected_sha256": str(expected),
+                    "actual_sha256": actual,
+                    "status": "verified"
+                    if exists and actual == expected
+                    else "unavailable"
+                    if not exists
+                    else "mismatch",
+                }
+            )
+    manifest_without_hash = dict(manifest)
+    declared_manifest_hash = manifest_without_hash.pop("manifest_sha256", None)
+    actual_manifest_hash = hashlib.sha256(
+        json.dumps(
+            manifest_without_hash,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
+    manifest_integrity = (
+        "verified" if declared_manifest_hash == actual_manifest_hash else "mismatch"
+    )
     return {
         "run_id": manifest.get("run_id", run_dir.name),
         "run_status": manifest.get("status", manifest.get("state", "unknown")),
@@ -292,29 +325,41 @@ def verify_run_artifacts(run_dir: Path) -> dict[str, Any]:
         if artifact_checks
         else "not_applicable",
         "artifact_checks": artifact_checks,
+        "cache_integrity": "verified"
+        if cache_checks and all(item["status"] == "verified" for item in cache_checks)
+        else "unavailable"
+        if any(item["status"] == "unavailable" for item in cache_checks)
+        else "mismatch"
+        if cache_checks
+        else "not_applicable",
+        "cache_checks": cache_checks,
         "manifest_sha256": _hash_file(manifest_path),
+        "declared_manifest_sha256": declared_manifest_hash,
+        "computed_manifest_sha256": actual_manifest_hash,
+        "manifest_integrity": manifest_integrity,
     }
 
 
-def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str, Path]:
+def generate_comparison(
+    comparison_dir: Path, run_dirs: list[Path], *, iteration: bool = False
+) -> dict[str, Path]:
     if len(run_dirs) < 2:
         raise ValueError("comparison requires at least two saved runs")
     children = []
     paired_metrics: dict[str, Any] = {}
     case_score_maps: dict[str, dict[tuple[str, str], int]] = {}
     case_sets: dict[str, set[str]] = {}
-    compatibility_values: dict[str, set[str]] = {
-        key: set()
-        for key in (
-            "split",
-            "mode",
-            "ablation",
-            "input_manifest_sha256",
-            "skills",
-            "complexity_taxonomy_version",
-            "complexity_classes",
-        )
-    }
+    expected_case_sets: dict[str, set[str]] = {}
+    compatibility_keys = [
+        "split",
+        "mode",
+        "ablation",
+        "input_manifest_sha256",
+        "complexity_taxonomy_version",
+        "complexity_classes",
+    ]
+    compatibility_keys += ["tier_id"] if iteration else ["skill_hashes"]
+    compatibility_values: dict[str, set[str]] = {key: set() for key in compatibility_keys}
     for run_dir in run_dirs:
         manifest_path = run_dir / "run_manifest.json"
         manifest = _read_object(manifest_path)
@@ -336,6 +381,7 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
         }
         prediction_path = run_dir / "predictions.jsonl"
         case_sets[run_id] = set()
+        expected_case_sets[run_id] = {str(item) for item in manifest.get("case_ids", [])}
         if prediction_path.is_file():
             for line in prediction_path.read_text(encoding="utf-8").splitlines():
                 if line.strip():
@@ -354,6 +400,10 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
                 "ablation": manifest.get("ablation", "NA"),
                 "input_manifest_sha256": manifest.get("input_manifest_sha256", "NA"),
                 "input_case_count": manifest.get("input_case_count", 0),
+                "case_ids": sorted(expected_case_sets[run_id]),
+                "skill_hashes": manifest.get("skill_hashes", []),
+                "prompt_sha256": manifest.get("prompt_sha256", "NA"),
+                "parser_configuration_sha256": manifest.get("parser_configuration_sha256", "NA"),
                 "metrics_reference": str((run_dir / "metrics.json").name)
                 if (run_dir / "metrics.json").exists()
                 else None,
@@ -372,11 +422,17 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
         missing_cases[run_id] = {
             "baseline_missing": sorted(case_sets[run_id] - case_sets[baseline_id]),
             "comparison_missing": sorted(case_sets[baseline_id] - case_sets[run_id]),
+            "baseline_missing_from_peer": sorted(case_sets[run_id] - case_sets[baseline_id]),
+            "comparison_missing_from_baseline": sorted(case_sets[baseline_id] - case_sets[run_id]),
+            "missing_predictions": sorted(expected_case_sets[run_id] - case_sets[run_id]),
+            "baseline_missing_predictions": sorted(
+                expected_case_sets[baseline_id] - case_sets[baseline_id]
+            ),
+            "expected_case_count": len(expected_case_sets[run_id]),
+            "observed_case_count": len(case_sets[run_id]),
         }
         left, right = case_score_maps[baseline_id], case_score_maps[run_id]
-        common_scores = {
-            key for key in left.keys() & right.keys() if key[0] in common_cases
-        }
+        common_scores = {key for key in left.keys() & right.keys() if key[0] in common_cases}
         fields = sorted({field for _, field in common_scores})
         for field in fields:
             keys = sorted(key for key in common_scores if key[1] == field)
@@ -400,20 +456,26 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
             )
     failed_runs = [child["run_id"] for child in children if child["status"] != "complete"]
     missing_any = any(
-        values["baseline_missing"] or values["comparison_missing"]
+        values["baseline_missing_from_peer"]
+        or values["comparison_missing_from_baseline"]
+        or values["missing_predictions"]
+        or values["baseline_missing_predictions"]
         for values in missing_cases.values()
-    )
+    ) or any(expected_case_sets[run_id] - case_sets[run_id] for run_id in case_sets)
     paired_status = "compatible" if compatible else "not_paired"
     paired_metrics_status = (
-        "available"
-        if compatible and paired_deltas and not failed_runs and not missing_any
+        "not_paired"
+        if not compatible
         else "partial"
-        if compatible and paired_deltas
+        if failed_runs or missing_any
+        else "available"
+        if paired_deltas
         else "not_run"
     )
     comparison = {
         "comparison_id": comparison_dir.name,
         "created_from_saved_artifacts": True,
+        "comparison_kind": "skill_iteration" if iteration else "run_comparison",
         "children": children,
         "paired_comparison_status": paired_status,
         "paired_metrics_status": paired_metrics_status,
@@ -426,14 +488,8 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
         "incompatible_dimensions": incompatible_dimensions,
         "source_bytes_included": False,
     }
-    comparison_hash = hashlib.sha256(
-        json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    comparison["comparison_sha256"] = comparison_hash
     comparison_dir.mkdir(parents=True, exist_ok=False)
-    payload = json.dumps(comparison, sort_keys=True, indent=2) + "\n"
     manifest_path = comparison_dir / "comparison_manifest.json"
-    manifest_path.write_text(payload, encoding="utf-8")
     report_lines = [
         "# Evaluation comparison",
         "",
@@ -482,6 +538,7 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
                 "comparison_id": comparison_dir.name,
                 "paired_comparison_status": paired_status,
                 "paired_metrics_status": paired_metrics_status,
+                "comparison_kind": comparison["comparison_kind"],
                 "paired_metrics_limitation": comparison["paired_metrics_limitation"],
                 "paired_deltas": paired_deltas,
                 "missing_cases": missing_cases,
@@ -494,5 +551,15 @@ def generate_comparison(comparison_dir: Path, run_dirs: list[Path]) -> dict[str,
         )
         + "\n",
         encoding="utf-8",
+    )
+    comparison["artifact_hashes"] = {
+        report_path.name: _hash_file(report_path),
+        paired_path.name: _hash_file(paired_path),
+    }
+    comparison["comparison_sha256"] = hashlib.sha256(
+        json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    manifest_path.write_text(
+        json.dumps(comparison, sort_keys=True, indent=2) + "\n", encoding="utf-8"
     )
     return {"manifest": manifest_path, "metrics": paired_path, "report": report_path}

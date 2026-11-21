@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.4.0:ProductVariantClaim",
+  "$id": "urn:scope3:contracts:1.5.0:ProductVariantClaim",
   "additionalProperties": false,
   "properties": {
     "attributes": {
@@ -58,5 +58,5 @@
   ],
   "title": "ProductVariantClaim",
   "type": "object",
-  "x-schema-version": "1.4.0"
+  "x-schema-version": "1.5.0"
 }

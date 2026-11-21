@@ -30,7 +30,7 @@
       "type": "string"
     }
   },
-  "$id": "urn:scope3:contracts:1.4.0:AnalysisDimensions",
+  "$id": "urn:scope3:contracts:1.5.0:AnalysisDimensions",
   "additionalProperties": false,
   "properties": {
     "complexity_class": {
@@ -96,5 +96,5 @@
   ],
   "title": "AnalysisDimensions",
   "type": "object",
-  "x-schema-version": "1.4.0"
+  "x-schema-version": "1.5.0"
 }

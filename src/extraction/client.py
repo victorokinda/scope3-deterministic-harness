@@ -24,11 +24,23 @@ class StructuredExtractionClient(Protocol):
 class MockExtractionClient:
     """Returns explicitly supplied fixture output and performs no network activity."""
 
-    def __init__(self, payload: dict[str, Any]) -> None:
+    def __init__(self, payload: dict[str, Any] | list[Any]) -> None:
         self.payload = payload
+        self.calls = 0
 
     def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
         _ = request, system_prompt
+        self.calls += 1
+        if isinstance(self.payload, list):
+            item = self.payload[min(self.calls - 1, len(self.payload) - 1)]
+            if isinstance(item, dict) and item.get("failure"):
+                raise RuntimeError("synthetic provider failure")
+            if not isinstance(item, dict):
+                raise ValueError("synthetic provider responses must be objects")
+            response = item.get("response", item)
+            if not isinstance(response, dict):
+                raise ValueError("synthetic provider response must be an object")
+            return response
         return self.payload
 
 
@@ -73,6 +85,7 @@ def extract(
     model_config: ModelConfig,
     *,
     client: StructuredExtractionClient | None = None,
+    repair_instruction: str | None = None,
 ) -> EPDExtractionResult:
     if document.document_sha256 is None:
         raise ValueError("parsed document must have a content hash")
@@ -85,13 +98,16 @@ def extract(
     if expected.value not in skill.supported_categories:
         raise ValueError("skill category contract is inconsistent")
     active_client = client or InstructorOpenAIClient(model_config)
-    request = build_extraction_request(document, profile, skill, model_config)
+    request = build_extraction_request(
+        document, profile, skill, model_config, repair_instruction=repair_instruction
+    )
     payload = active_client.extract(
         request={
             "document": request.document,
             "profile": request.profile,
             "skill": request.skill,
             "model": request.model,
+            "repair_instruction": request.repair_instruction,
         },
         system_prompt=SYSTEM_PROMPT,
     )

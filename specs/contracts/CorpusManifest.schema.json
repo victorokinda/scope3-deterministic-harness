@@ -1,0 +1,108 @@
+{
+  "$id": "urn:scope3:contracts:1.5.0:CorpusManifest",
+  "additionalProperties": false,
+  "description": "Immutable, source-free index of the corpus version used by evaluation.",
+  "properties": {
+    "annotation_manifest_sha256": {
+      "title": "Annotation Manifest Sha256",
+      "type": "string"
+    },
+    "case_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Case Ids",
+      "type": "array"
+    },
+    "contract_version": {
+      "default": "0.2.1",
+      "title": "Contract Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "data_version": {
+      "title": "Data Version",
+      "type": "string"
+    },
+    "evidence_class": {
+      "title": "Evidence Class",
+      "type": "string"
+    },
+    "family_ids": {
+      "default": [],
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Family Ids",
+      "type": "array"
+    },
+    "ledger_manifest_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ledger Manifest Sha256"
+    },
+    "pairing_manifest_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pairing Manifest Sha256"
+    },
+    "project_id": {
+      "minLength": 1,
+      "title": "Project Id",
+      "type": "string"
+    },
+    "retention_policy_sha256": {
+      "title": "Retention Policy Sha256",
+      "type": "string"
+    },
+    "source_manifest_sha256": {
+      "title": "Source Manifest Sha256",
+      "type": "string"
+    },
+    "split_manifest_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Split Manifest Sha256"
+    }
+  },
+  "required": [
+    "project_id",
+    "data_version",
+    "created_at",
+    "source_manifest_sha256",
+    "annotation_manifest_sha256",
+    "retention_policy_sha256",
+    "case_ids",
+    "evidence_class"
+  ],
+  "title": "CorpusManifest",
+  "type": "object",
+  "x-schema-version": "1.5.0"
+}
