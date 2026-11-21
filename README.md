@@ -118,7 +118,7 @@ make ui
 
 The `ui` extra is required. Reviewer IDs in this local prototype provide event attribution; they are not authenticated identities or access controls.
 
-The default project directory is `~/.local/share/scope3-harness/projects/default`, outside the repository. The UI accepts an editable local directory path for document folder inventory and an editable file path for CSV/JSON ledgers; neither selector opens a native OS picker. It sees only files available to the Streamlit process. Source files are retained in the project workspace; exports omit source bytes and ledger rows by default. Complexity classes are project-configured after discovery, versioned, and locked when the family split is frozen.
+The default project directory is `~/.local/share/scope3-harness/projects/default`, outside the repository. The UI accepts an editable local workspace path and offers a native OS folder picker for the workspace and document inventory folder. The document folder initially follows the selected project workspace, but can be changed independently. A blank document folder inventories nothing (it does not fall back to the repository working directory). The picker opens on the machine running Streamlit and requires that machine to have a desktop session; paths and files are local to the Streamlit process. The CSV/JSON ledger selector remains an editable file path. Source files are retained in the project workspace; exports omit source bytes and ledger rows by default. Complexity classes are project-configured after discovery, versioned, and locked when the family split is frozen.
 
 ## Optional provider configuration
 
