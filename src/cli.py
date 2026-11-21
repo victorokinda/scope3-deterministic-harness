@@ -14,6 +14,7 @@ import typer
 from .calculator.engine import calculate_line
 from .calculator.results import canonical_hash
 from .contracts import build_json_schemas, validate_contract_bundle
+from .evaluation.cli_commands import corpus_app, migration_app, plan_app, split_app
 from .exceptions import ContractError
 from .ingestion.cache import ParseCache, build_parse_artifact
 from .ingestion.ledger import load_ledger
@@ -40,6 +41,10 @@ calc_app = typer.Typer(no_args_is_help=True)
 ingest_app = typer.Typer(no_args_is_help=True)
 extract_app = typer.Typer(no_args_is_help=True)
 evaluation_app = typer.Typer(no_args_is_help=True)
+evaluation_app.add_typer(corpus_app, name="corpus")
+evaluation_app.add_typer(plan_app, name="plan")
+evaluation_app.add_typer(split_app, name="split")
+evaluation_app.add_typer(migration_app, name="project")
 app.add_typer(contracts_app, name="contracts")
 app.add_typer(calc_app, name="calc")
 app.add_typer(ingest_app, name="ingest")
@@ -174,7 +179,7 @@ def evaluation_list(
                     "artifact_path": str(manifest_path.parent),
                 }
             )
-    typer.echo(json.dumps({"runs": records}, sort_keys=True))
+    typer.echo(json.dumps({"status": "complete", "runs": records}, sort_keys=True))
 
 
 @evaluation_app.command("report")
@@ -196,7 +201,12 @@ def evaluation_report(
         raise typer.Exit(code=2) from exc
     typer.echo(
         json.dumps(
-            {"run_id": run_id, "artifacts": {k: str(v) for k, v in paths.items()}}, sort_keys=True
+            {
+                "status": "complete",
+                "run_id": run_id,
+                "artifacts": {k: str(v) for k, v in paths.items()},
+            },
+            sort_keys=True,
         )
     )
 
@@ -214,7 +224,15 @@ def evaluation_verify(
         typer.echo(f"saved run not found: {run_id}", err=True)
         raise typer.Exit(code=2)
     try:
-        typer.echo(json.dumps(verify_run_artifacts(run_dir), sort_keys=True))
+        payload = verify_run_artifacts(run_dir)
+        payload["status"] = (
+            "complete"
+            if payload.get("artifact_integrity") in {"verified", "not_applicable"}
+            and payload.get("manifest_integrity") == "verified"
+            and payload.get("cache_integrity") in {"verified", "not_applicable"}
+            else "failed"
+        )
+        typer.echo(json.dumps(payload, sort_keys=True))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         typer.echo(f"verification failed: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -224,6 +242,10 @@ def evaluation_verify(
 def evaluation_compare(
     run_ids: Annotated[list[str], typer.Argument()],
     project: Annotated[Path, typer.Option("--project", exists=True, file_okay=False)],
+    iteration: Annotated[
+        bool,
+        typer.Option("--iteration", help="Allow skill changes for a controlled iteration pair"),
+    ] = False,
 ) -> None:
     """Create an immutable comparison manifest for exact saved run IDs."""
     from uuid import uuid4
@@ -244,13 +266,22 @@ def evaluation_compare(
         raise typer.Exit(code=2)
     comparison_id = str(uuid4())
     try:
-        paths = generate_comparison(project / "comparisons" / comparison_id, run_dirs)
+        paths = generate_comparison(
+            project / "comparisons" / comparison_id, run_dirs, iteration=iteration
+        )
+        comparison_manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         typer.echo(f"comparison failed: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(
         json.dumps(
-            {"comparison_id": comparison_id, "artifacts": {k: str(v) for k, v in paths.items()}},
+            {
+                "status": "partial"
+                if comparison_manifest.get("paired_metrics_status") == "partial"
+                else "complete",
+                "comparison_id": comparison_id,
+                "artifacts": {k: str(v) for k, v in paths.items()},
+            },
             sort_keys=True,
         )
     )

@@ -1,0 +1,63 @@
+{
+  "$id": "urn:scope3:contracts:1.5.0:PlanAmendment",
+  "additionalProperties": false,
+  "properties": {
+    "amendment_id": {
+      "minLength": 1,
+      "title": "Amendment Id",
+      "type": "string"
+    },
+    "contract_version": {
+      "default": "0.2.1",
+      "title": "Contract Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "new_corpus_sha256": {
+      "title": "New Corpus Sha256",
+      "type": "string"
+    },
+    "new_plan_sha256": {
+      "title": "New Plan Sha256",
+      "type": "string"
+    },
+    "new_split_sha256": {
+      "title": "New Split Sha256",
+      "type": "string"
+    },
+    "prior_corpus_sha256": {
+      "title": "Prior Corpus Sha256",
+      "type": "string"
+    },
+    "prior_plan_sha256": {
+      "title": "Prior Plan Sha256",
+      "type": "string"
+    },
+    "prior_split_sha256": {
+      "title": "Prior Split Sha256",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "amendment_id",
+    "prior_plan_sha256",
+    "new_plan_sha256",
+    "prior_corpus_sha256",
+    "new_corpus_sha256",
+    "prior_split_sha256",
+    "new_split_sha256",
+    "reason",
+    "created_at"
+  ],
+  "title": "PlanAmendment",
+  "type": "object",
+  "x-schema-version": "1.5.0"
+}

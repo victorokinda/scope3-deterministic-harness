@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.4.0:EvaluationError",
+  "$id": "urn:scope3:contracts:1.5.0:EvaluationError",
   "additionalProperties": false,
   "properties": {
     "code": {
@@ -63,5 +63,5 @@
   ],
   "title": "EvaluationError",
   "type": "object",
-  "x-schema-version": "1.4.0"
+  "x-schema-version": "1.5.0"
 }

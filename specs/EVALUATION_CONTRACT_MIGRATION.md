@@ -1,6 +1,12 @@
 # Evaluation contract migration notes
 
-**Target evaluation contract:** object version 0.2.0, generated schema bundle 1.4.0.
+**Target project/corpus/plan contract:** object version 0.2.1, generated schema bundle 1.5.0. Existing run/evaluation objects can retain their recorded 0.2.0 version.
+
+## Explicit project workspace migration
+
+`scope3-harness evaluate project migrate --project PATH --output NEW_PATH` copies a project tree to a new location, upgrades only the copied project's contract marker, and leaves the input tree intact. The destination must not exist and must remain outside the repository. This operation does not infer missing rights, access, retention, labels, split assignments, or historical run facts. Review the copied workspace and freeze a new corpus snapshot before evaluation. It is a workspace copy, not a rewrite of historical run artifacts.
+
+Corpus snapshots are immutable source-free indexes stored at `corpus/manifest-<sha256>.json`. Frozen plans are immutable files under `plans/`; split versions are stored under `splits/`. Amendments retain hashes linking the previous plan/split to the new version and a written reason.
 
 ## Historical manifests and runs
 

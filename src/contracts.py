@@ -21,10 +21,13 @@ from .models.calculation import (
 )
 from .models.evaluation import (
     AnalysisDimensions,
+    AnalysisPlan,
     AnnotationPass,
+    AnnotationProtocol,
     AnnotationRecord,
     CapstoneArtifactReference,
     ComparisonManifest,
+    CorpusManifest,
     CostSchedule,
     DeterministicResultReference,
     EvaluationError,
@@ -35,6 +38,7 @@ from .models.evaluation import (
     MetricValue,
     ModelPredictionRecord,
     OperationalHITLDecision,
+    PlanAmendment,
     RetentionPolicy,
     SourceRightsRecord,
     SplitPermission,
@@ -52,7 +56,7 @@ from .models.extraction import (
     SourceCitation,
 )
 
-SCHEMA_VERSION = "1.4.0"
+SCHEMA_VERSION = "1.5.0"
 MODELS: tuple[type[BaseModel], ...] = (
     ConversionProperty,
     LifecycleValue,
@@ -73,6 +77,9 @@ MODELS: tuple[type[BaseModel], ...] = (
     CalculationResult,
     ProjectResult,
     EvaluationProject,
+    CorpusManifest,
+    AnalysisPlan,
+    PlanAmendment,
     AnalysisDimensions,
     RetentionPolicy,
     SourceRightsRecord,
@@ -81,6 +88,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     TierRegistry,
     SplitPermission,
     AnnotationRecord,
+    AnnotationProtocol,
     AnnotationPass,
     CostSchedule,
     ModelPredictionRecord,

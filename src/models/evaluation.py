@@ -18,6 +18,96 @@ class Split(StrEnum):
     HELD_OUT_TEST = "held_out_test"
 
 
+class CorpusManifest(StrictModel):
+    """Immutable, source-free index of the corpus version used by evaluation."""
+
+    contract_version: str = "0.2.1"
+    project_id: Id
+    data_version: str
+    created_at: datetime
+    source_manifest_sha256: Hash256
+    ledger_manifest_sha256: Hash256 | None = None
+    pairing_manifest_sha256: Hash256 | None = None
+    annotation_manifest_sha256: Hash256
+    retention_policy_sha256: Hash256
+    split_manifest_sha256: Hash256 | None = None
+    case_ids: tuple[Id, ...]
+    family_ids: tuple[Id, ...] = ()
+    evidence_class: str
+
+    @model_validator(mode="after")
+    def unique_cases(self) -> CorpusManifest:
+        if len(set(self.case_ids)) != len(self.case_ids):
+            raise ValueError("corpus case IDs must be unique")
+        return self
+
+
+class AnalysisPlan(StrictModel):
+    """Frozen complete scoring configuration for a reproducible evaluation."""
+
+    contract_version: str = "0.2.1"
+    plan_id: Id
+    version: int = Field(ge=1)
+    project_id: Id
+    corpus_manifest_sha256: Hash256
+    split: Split
+    split_manifest_sha256: Hash256
+    case_ids: tuple[Id, ...]
+    mode: str
+    tiers: dict[str, dict[str, str | int | float | bool | None]]
+    skill_sha256: dict[str, Hash256]
+    prompt_sha256: Hash256
+    parser_sha256: Hash256
+    rubric_sha256: Hash256
+    code_sha256: Hash256
+    schema_sha256: Hash256
+    calculator_sha256: Hash256
+    metrics: tuple[str, ...]
+    frozen_at: datetime | None = None
+    supersedes_plan_sha256: Hash256 | None = None
+    amendment_reason: str | None = None
+
+    @model_validator(mode="after")
+    def plan_consistency(self) -> AnalysisPlan:
+        if not self.case_ids or len(set(self.case_ids)) != len(self.case_ids):
+            raise ValueError("analysis plan requires a non-empty unique case cohort")
+        if self.mode not in {"primary", "ablation"}:
+            raise ValueError("analysis plan mode must be primary or ablation")
+        expected_tiers = {"frontier_high", "mid", "low"}
+        if self.mode == "primary" and set(self.tiers) != expected_tiers:
+            raise ValueError("primary plan must pin all three explicit model tiers")
+        if self.mode == "ablation" and len(self.tiers) != 1:
+            raise ValueError("ablation plan must pin exactly one reference tier")
+        if not self.metrics:
+            raise ValueError("analysis plan must declare metrics")
+        if self.supersedes_plan_sha256 and not self.amendment_reason:
+            raise ValueError("an amended plan must document its reason")
+        return self
+
+
+class PlanAmendment(StrictModel):
+    contract_version: str = "0.2.1"
+    amendment_id: Id
+    prior_plan_sha256: Hash256
+    new_plan_sha256: Hash256
+    prior_corpus_sha256: Hash256
+    new_corpus_sha256: Hash256
+    prior_split_sha256: Hash256
+    new_split_sha256: Hash256
+    reason: str
+    created_at: datetime
+
+    @model_validator(mode="after")
+    def new_data_version(self) -> PlanAmendment:
+        if self.prior_corpus_sha256 == self.new_corpus_sha256:
+            raise ValueError("held-out rescore requires a new approved corpus/data version")
+        if self.prior_split_sha256 == self.new_split_sha256:
+            raise ValueError("held-out rescore requires a new approved split version")
+        if not self.reason.strip():
+            raise ValueError("amendment reason is required")
+        return self
+
+
 class EvaluationDocumentType(StrEnum):
     CONSTRUCTION_EPD = "construction_epd"
     IT_EQUIPMENT_PCF = "it_equipment_pcf"
@@ -134,8 +224,25 @@ class ExternalProcessingAuthorization(StrictModel):
         return self
 
 
+class AnnotationProtocol(StrictModel):
+    required_pass_numbers: tuple[int, ...] = (1,)
+    require_independent_annotator: bool = False
+
+    @model_validator(mode="after")
+    def ordered_unique_passes(self) -> AnnotationProtocol:
+        if not self.required_pass_numbers or tuple(sorted(set(self.required_pass_numbers))) != (
+            self.required_pass_numbers
+        ):
+            raise ValueError("annotation pass numbers must be non-empty, sorted, and unique")
+        if self.required_pass_numbers[0] != 1:
+            raise ValueError("annotation protocol must begin with pass 1")
+        if self.require_independent_annotator and len(self.required_pass_numbers) < 2:
+            raise ValueError("independent annotation requires at least two passes")
+        return self
+
+
 class EvaluationProject(StrictModel):
-    contract_version: str = "0.2.0"
+    contract_version: str = "0.2.1"
     project_id: Id
     name: str
     created_at: datetime
@@ -146,6 +253,7 @@ class EvaluationProject(StrictModel):
     ablation_reference_tier: str | None = None
     complexity_taxonomy_version: str | None = None
     complexity_classes: tuple[str, ...] = ()
+    annotation_protocol: AnnotationProtocol = Field(default_factory=lambda: AnnotationProtocol())
 
     @model_validator(mode="after")
     def tier_plan(self) -> EvaluationProject:
@@ -186,6 +294,7 @@ class TierProfile(StrictModel):
     explicit_classification: bool
     controls_supported: tuple[str, ...] = ()
     controls_configured: dict[str, str | int | float | bool | None] = {}
+    mock_fixture: str | None = None
     cost_schedule: CostSchedule | None = None
 
     @model_validator(mode="after")

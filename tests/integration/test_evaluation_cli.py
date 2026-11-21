@@ -206,9 +206,7 @@ def test_project_cli_runs_all_tiers_with_synthetic_mock_profiles(tmp_path):
     metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
     assert "pdf" in metrics["breakdowns"]["by_format"]
     assert "simple-fixture" in metrics["breakdowns"]["by_complexity"]
-    comparison_manifest = next(
-        (project_root / "comparisons").glob("*/paired_metrics.json")
-    )
+    comparison_manifest = next((project_root / "comparisons").glob("*/paired_metrics.json"))
     paired = json.loads(comparison_manifest.read_text(encoding="utf-8"))
     assert paired["paired_metrics_status"] == "available"
     assert paired["paired_deltas"]

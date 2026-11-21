@@ -9,6 +9,7 @@ import platform
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -29,7 +30,10 @@ from ..ingestion.parsers import (
 )
 from ..models.config import ModelConfig
 from ..models.enums import DocumentCategory
+from ..models.extraction import EPDExtractionResult
+from ..pipeline.runner import RunInput, run_case
 from ..ui.workspace import REPOSITORY_ROOT, _atomic_json, append_event, load_project, save_project
+from .cache import RunCache
 from .configs import AblationConfig, get_config
 from .metrics import field_metrics
 from .reporting import generate_comparison, generate_run_reports
@@ -178,7 +182,9 @@ def _annotation_labels(root: Path, case_id: str) -> dict[str, Any] | None:
     if not records:
         return None
     records.sort(
-        key=lambda path: json.loads(path.read_text(encoding="utf-8"))["passes"][0]["pass_number"]
+        key=lambda path: max(
+            item["pass_number"] for item in json.loads(path.read_text(encoding="utf-8"))["passes"]
+        )
     )
     record = json.loads(records[-1].read_text(encoding="utf-8"))
     labels_path = (
@@ -466,11 +472,17 @@ def _score(
             },
             {
                 "name": "model_cost",
-                "status": "na",
-                "value": None,
+                "status": "observed"
+                if predictions and all(item.get("model_cost") is not None for item in predictions)
+                else "na",
+                "value": str(
+                    sum((Decimal(str(item["model_cost"])) for item in predictions), Decimal(0))
+                )
+                if predictions and all(item.get("model_cost") is not None for item in predictions)
+                else None,
                 "numerator": None,
                 "denominator": None,
-                "sample_count": 0,
+                "sample_count": len(predictions),
                 "evidence_class": evidence,
             },
             {
@@ -530,6 +542,171 @@ def _configured_model(profile: dict[str, Any]) -> ModelConfig:
     )
 
 
+def _mock_fixture_case(
+    root: Path, profile: dict[str, Any], case_id: str, tier: str
+) -> tuple[Any, Any, str | None]:
+    fixture_ref = profile.get("mock_fixture")
+    if not fixture_ref:
+        return {}, {}, None
+    fixture_path = (root / str(fixture_ref)).resolve()
+    if root.resolve() not in fixture_path.parents or not fixture_path.is_file():
+        raise ValueError("mock fixture must be a project-local file")
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    case_value = fixture.get("cases", {}).get(case_id, {})
+    if "tiers" in case_value:
+        case_value = case_value["tiers"].get(tier, {})
+    if not isinstance(case_value, dict):
+        raise ValueError("mock fixture case entry must be an object")
+    response = case_value.get("responses", case_value.get("response", {}))
+    usage = case_value.get("usage_by_attempt", case_value.get("usage", {}))
+    error = case_value.get("failure")
+    if not isinstance(response, (dict, list)) or not isinstance(usage, (dict, list)):
+        raise ValueError("mock fixture responses and usage must be objects or attempt lists")
+    return response, usage, str(error) if error else None
+
+
+def _attributed_cost(profile: dict[str, Any], usage: dict[str, Any]) -> str | None:
+    schedule = profile.get("cost_schedule")
+    if not isinstance(schedule, dict):
+        return None
+    input_tokens = usage.get("input_tokens")
+    output_tokens = usage.get("output_tokens")
+    input_rate = schedule.get("input_per_million")
+    output_rate = schedule.get("output_per_million")
+    if any(value is None for value in (input_tokens, output_tokens, input_rate, output_rate)):
+        return None
+    if not schedule.get("effective_date") or not schedule.get("source_sha256"):
+        return None
+    total = (
+        Decimal(str(input_tokens)) * Decimal(str(input_rate))
+        + Decimal(str(output_tokens)) * Decimal(str(output_rate))
+    ) / Decimal(1_000_000)
+    return str(total)
+
+
+def _load_validated_handover(
+    root: Path, project: dict[str, Any], case_id: str, source_sha256: str
+) -> tuple[Any | None, dict[str, str] | None, dict[str, bool]]:
+    record = project.get("validated_handovers", {}).get(case_id)
+    if not isinstance(record, dict) or record.get("status") != "validated":
+        return None, None, {}
+    if record.get("source_sha256") != source_sha256:
+        raise ValueError("validated handover source hash does not match the evaluation case")
+    reference = record.get("path")
+    expected = record.get("sha256")
+    if not reference or not expected:
+        raise ValueError("validated handover requires a path and content hash")
+    path = root / str(reference)
+    if not path.is_file() or _file_sha256(path) != expected:
+        raise ValueError("validated handover artifact is missing or its hash does not verify")
+    from ..models.calculation import ValidatedCalculationInput
+
+    handover = ValidatedCalculationInput.model_validate_json(path.read_text(encoding="utf-8"))
+    if handover.project_id != project["project_id"]:
+        raise ValueError("validated handover belongs to another project")
+    facts = record.get("validation_facts", {})
+    if not isinstance(facts, dict) or any(not isinstance(value, bool) for value in facts.values()):
+        raise ValueError("validated handover requires explicit boolean validation facts")
+    return handover, {"reference": str(reference), "sha256": str(expected)}, facts
+
+
+def _extract_attempt(
+    number: int,
+    repair_instruction: str | None,
+    *,
+    cache: RunCache,
+    project_root: Path,
+    identities: dict[str, str],
+    references: list[dict[str, str]],
+    mock_usages: Any,
+    usage_total: dict[str, int],
+    provider: str,
+    mock_client: MockExtractionClient | None,
+    model_config: ModelConfig | None,
+    parsed: ParsedDocument,
+    extraction_profile: ExtractionProfile,
+    skill: Any,
+    profile: dict[str, Any],
+    expected_source_sha256: str,
+) -> Any:
+    from ..verification.judge import judge_extraction
+    from ..verification.retry import RetryAttempt
+    from ..verification.validators import ValidationContext
+
+    attempt_identities = {**identities, "attempt": str(number)}
+    inference_key = cache.key("inference", attempt_identities)
+    cached = cache.get("inference", inference_key)
+    usage_item: dict[str, Any] = {}
+    if isinstance(mock_usages, list) and number <= len(mock_usages):
+        candidate = mock_usages[number - 1]
+        usage_item = candidate if isinstance(candidate, dict) else {}
+    elif isinstance(mock_usages, dict):
+        usage_item = mock_usages
+    for token_name in usage_total:
+        usage_total[token_name] += int(usage_item.get(token_name, 0) or 0)
+    if cached is not None:
+        result = EPDExtractionResult.model_validate(cached["extraction"])
+    elif provider == "mock":
+        if mock_client is None:
+            raise ValueError("mock profile has no deterministic fake provider")
+        result = extract(
+            parsed,
+            extraction_profile,
+            skill,
+            ModelConfig(
+                provider="mock",
+                model_id=str(profile["model_id"]),
+                model_version=str(profile["model_version"]),
+            ),
+            client=mock_client,
+            repair_instruction=repair_instruction,
+        )
+    else:
+        if model_config is None:
+            raise ValueError("explicit model configuration is unavailable")
+        result = extract(
+            parsed,
+            extraction_profile,
+            skill,
+            model_config,
+            repair_instruction=repair_instruction,
+        )
+    cache_path = cache.put(
+        "inference",
+        inference_key,
+        {"extraction": result.model_dump(mode="json"), "usage": usage_item},
+    )
+    references.append({"stage": "inference", "path": str(cache_path.relative_to(project_root))})
+    judged = judge_extraction(
+        result.model_dump(mode="json"),
+        context=ValidationContext(
+            required_fields=("manufacturer", "citations"),
+            expected_document_sha256=expected_source_sha256,
+        ),
+    )
+    judge_path = cache.put(
+        "judge", cache.key("judge", attempt_identities), judged.model_dump(mode="json")
+    )
+    references.append({"stage": "judge", "path": str(judge_path.relative_to(project_root))})
+    ambiguity = ",".join(judged.abstention_codes) if judged.abstention_codes else None
+    repairs = [item.repair_instruction for item in judged.criteria if item.repair_instruction]
+    repair = (
+        "; ".join(repairs)
+        if repairs
+        else (
+            "Correct deterministic validation failures and preserve source citations."
+            if judged.retryable
+            else None
+        )
+    )
+    return RetryAttempt(
+        number=number,
+        repairable_issue=repair if judged.retryable else None,
+        ambiguity=ambiguity,
+        output=result,
+    )
+
+
 def _endpoint_is_loopback(endpoint: str | None) -> bool:
     if not endpoint:
         return False
@@ -556,17 +733,121 @@ def execute_project_evaluation(
 ) -> dict[str, Any]:
     """Run selected pinned profiles on saved project sources; call only from explicit launch."""
     project = load_project(root)
+    from ..models.evaluation import AnalysisPlan
+    from .project import (
+        code_identity_hash,
+        freeze_corpus_manifest,
+        load_project_corpus,
+        parser_identity_hash,
+    )
+
     run_ids: list[str] = []
     run_dirs: list[Path] = []
     failures: list[str] = []
+    old_corpus_hash = project.get("active_corpus_manifest_sha256")
+    try:
+        corpus_path, _corpus_manifest = freeze_corpus_manifest(root, project)
+        project["corpus_manifest_path"] = str(corpus_path.relative_to(root))
+        corpus_hash = _file_sha256(corpus_path)
+        corpus_data_version = _corpus_manifest.data_version
+        if old_corpus_hash != corpus_hash:
+            save_project(
+                root,
+                project,
+                event_type="corpus_manifest_frozen",
+                summary={"corpus_manifest_sha256": corpus_hash},
+            )
+    except (OSError, ValueError, KeyError) as exc:
+        failures.append(f"corpus snapshot failed: {exc}")
+        corpus_hash = ""
+        corpus_data_version = ""
+    frozen_plan: AnalysisPlan | None = None
+    try:
+        load_project_corpus(
+            root,
+            project,
+            split,
+            inspect_labels=split != "held_out_test",
+        )
+    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        failures.append(str(exc))
     if split not in {"synthetic", "development", "validation", "held_out_test"}:
         failures.append("unsupported split")
     if split != "synthetic" and not project.get("split_frozen"):
         failures.append("family split is not frozen")
     if split == "held_out_test" and not final_intent:
         failures.append("held-out scoring requires explicit final intent")
-    if split == "held_out_test" and project.get("held_out_consumed"):
-        failures.append("held-out split and plan were already consumed")
+    consumption_key = ""
+    split_hash = str(project.get("split_manifest_sha256", ""))
+    frozen_plan_hash = project.get("analysis_plan_sha256")
+    if split == "held_out_test":
+        plan_path = project.get("analysis_plan_path")
+        if not project.get("analysis_plan_frozen") or not frozen_plan_hash or not plan_path:
+            failures.append("held-out scoring requires a frozen project analysis plan")
+        else:
+            try:
+                plan_file = root / str(plan_path)
+                plan_bytes = plan_file.read_bytes()
+                if sha256(plan_bytes).hexdigest() != frozen_plan_hash:
+                    raise ValueError("frozen plan artifact hash does not verify")
+                frozen_plan = AnalysisPlan.model_validate_json(plan_bytes)
+                expected_mode = "primary" if mode.startswith("Primary") else "ablation"
+                if str(frozen_plan.split) != split or frozen_plan.mode != expected_mode:
+                    raise ValueError("held-out plan split or analysis mode does not match run")
+                if frozen_plan.corpus_manifest_sha256 != corpus_hash:
+                    raise ValueError("held-out plan corpus version does not match current corpus")
+                if frozen_plan.split_manifest_sha256 != split_hash:
+                    raise ValueError("held-out plan split version does not match current split")
+                if set(frozen_plan.tiers) != set(selected_tiers):
+                    raise ValueError("held-out plan tier matrix does not match selected tiers")
+                if set(frozen_plan.skill_sha256) != set(skills):
+                    raise ValueError("held-out plan skill selection does not match selected skills")
+                for tier_id in selected_tiers:
+                    profile = project.get("tiers", {}).get(tier_id, {})
+                    heldout_profile_hash = sha256(
+                        json.dumps(profile, sort_keys=True, separators=(",", ":")).encode()
+                    ).hexdigest()
+                    if frozen_plan.tiers[tier_id].get("profile_sha256") != heldout_profile_hash:
+                        raise ValueError(f"held-out model profile changed for tier {tier_id}")
+                from ..models.enums import DocumentCategory as SkillCategory
+
+                for skill_id, expected_hash in frozen_plan.skill_sha256.items():
+                    skill_category = (
+                        SkillCategory.CONSTRUCTION_EPD
+                        if skill_id == "construction_epd"
+                        else SkillCategory.IT_EQUIPMENT_PCF
+                    )
+                    if select_skill(skill_category).sha256 != expected_hash:
+                        raise ValueError(f"held-out skill content changed: {skill_id}")
+                from ..extraction.prompts import prompt_hash as current_prompt_hash
+
+                repository_root = REPOSITORY_ROOT
+                code_digest = code_identity_hash(repository_root)
+                parser_digest = parser_identity_hash(root, project, set(frozen_plan.case_ids))
+                rubric_digest = _file_sha256(repository_root / "src/verification/rubric.py")
+                calculator_digest = _file_sha256(repository_root / "src/calculator/engine.py")
+                schema_digest = _file_sha256(
+                    repository_root / "specs/contracts/evaluation-schema-digests-1.5.0.txt"
+                )
+                if frozen_plan.prompt_sha256 != current_prompt_hash():
+                    raise ValueError("held-out prompt identity changed")
+                if frozen_plan.parser_sha256 != parser_digest:
+                    raise ValueError("held-out parser configuration changed")
+                if frozen_plan.rubric_sha256 != rubric_digest:
+                    raise ValueError("held-out rubric identity changed")
+                if frozen_plan.calculator_sha256 != calculator_digest:
+                    raise ValueError("held-out calculator identity changed")
+                if frozen_plan.schema_sha256 != schema_digest:
+                    raise ValueError("held-out schema bundle identity changed")
+                if frozen_plan.code_sha256 != code_digest:
+                    raise ValueError("held-out code identity changed")
+            except (OSError, ValueError) as exc:
+                failures.append(f"held-out plan validation failed: {exc}")
+        consumption_key = sha256(
+            f"{corpus_hash}:{split_hash}:{frozen_plan_hash}".encode()
+        ).hexdigest()
+        if consumption_key in project.get("held_out_consumptions", {}):
+            failures.append("held-out split, corpus, and plan were already consumed")
     retry_attempt = 0
     retry_parent: dict[str, Any] | None = None
     ablation_definition: AblationConfig | None = None
@@ -614,6 +895,19 @@ def execute_project_evaluation(
             failures.append("retry parent run is missing or invalid")
     if not skills:
         failures.append("at least one skill must be explicitly selected")
+    skill_objects = {}
+    for skill_id in skills:
+        category_by_skill = {
+            "construction_epd": DocumentCategory.CONSTRUCTION_EPD,
+            "it_equipment_pcf": DocumentCategory.IT_EQUIPMENT_PCF,
+        }
+        if skill_id not in category_by_skill:
+            failures.append(f"unsupported evaluation skill: {skill_id}")
+            continue
+        try:
+            skill_objects[skill_id] = select_skill(category_by_skill[skill_id])
+        except ValueError as exc:
+            failures.append(str(exc))
     if (
         mode.startswith("Primary")
         and not retry_of
@@ -644,6 +938,17 @@ def execute_project_evaluation(
             failures.append(f"credential environment variable for {tier} is missing")
         if provider in {"openai-compatible", "local"} and not profile.get("endpoint"):
             failures.append(f"endpoint URL for {tier} is missing")
+        if provider == "mock" and profile.get("mock_fixture"):
+            fixture_path = (root / str(profile["mock_fixture"])).resolve()
+            if root.resolve() not in fixture_path.parents or not fixture_path.is_file():
+                failures.append(f"mock fixture for {tier} must be a project-local file")
+            else:
+                try:
+                    fixture_payload = json.loads(fixture_path.read_text(encoding="utf-8"))
+                    if not isinstance(fixture_payload.get("cases"), dict):
+                        failures.append(f"mock fixture for {tier} needs a cases object")
+                except (OSError, json.JSONDecodeError, AttributeError):
+                    failures.append(f"mock fixture for {tier} is not valid JSON")
     docs = [
         d
         for d in project.get("documents", [])
@@ -697,7 +1002,8 @@ def execute_project_evaluation(
         if len(evidence_types) > 1
         else next(iter(evidence_types), "unknown")
     )
-    if split == "held_out_test":
+    heldout_labels_allowed = split != "held_out_test"
+    if split == "held_out_test" and not failures:
         missing_gold = [
             str(item.get("case_id", item["document_id"]))
             for item in selected_docs
@@ -707,10 +1013,47 @@ def execute_project_evaluation(
             failures.append(
                 f"held-out cases are missing frozen gold annotations: {len(missing_gold)}"
             )
+        heldout_labels_allowed = not failures and frozen_plan is not None and final_intent
+        if frozen_plan and set(item["case_id"] for item in selected_docs) != set(
+            frozen_plan.case_ids
+        ):
+            failures.append("held-out run case cohort does not match the frozen analysis plan")
     if split == "held_out_test" and not failures:
-        project["held_out_consumed"] = True
-        project["held_out_consumed_at"] = datetime.now(UTC).isoformat()
-        save_project(root, project, event_type="held_out_consumed", summary={"split": split})
+        consumed_dir = root / "held_out" / "consumed"
+        consumed_dir.mkdir(parents=True, exist_ok=True)
+        consumed_path = consumed_dir / f"{consumption_key}.json"
+        try:
+            with consumed_path.open("x", encoding="utf-8") as stream:
+                json.dump(
+                    {
+                        "split_sha256": split_hash,
+                        "corpus_manifest_sha256": corpus_hash,
+                        "corpus_data_version": corpus_data_version,
+                        "analysis_plan_sha256": frozen_plan_hash,
+                        "consumed_at": datetime.now(UTC).isoformat(),
+                        "run_intent": "final",
+                    },
+                    stream,
+                    sort_keys=True,
+                )
+                stream.write("\n")
+        except FileExistsError:
+            failures.append("held-out split, corpus, and plan were already consumed")
+        if not failures:
+            project.setdefault("held_out_consumptions", {})[consumption_key] = {
+                "split_sha256": split_hash,
+                "corpus_manifest_sha256": corpus_hash,
+                "corpus_data_version": corpus_data_version,
+                "analysis_plan_sha256": frozen_plan_hash,
+                "consumed_at": datetime.now(UTC).isoformat(),
+                "run_intent": "final",
+            }
+            save_project(
+                root,
+                project,
+                event_type="held_out_consumed",
+                summary={"split": split, "consumption_key": consumption_key},
+            )
     for tier in selected_tiers:
         profile = project.get("tiers", {}).get(tier, {})
         if retry_parent and profile:
@@ -722,6 +1065,56 @@ def execute_project_evaluation(
         run_id = str(uuid4())
         run_ids.append(run_id)
         run_dir = root / "runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=False)
+        skill_snapshot_dir = run_dir / "snapshots" / "skills"
+        skill_snapshot_dir.mkdir(parents=True, exist_ok=True)
+        skill_snapshot_hashes: dict[str, str] = {}
+        for skill_id, skill_object in skill_objects.items():
+            snapshot_bytes = (
+                json.dumps(
+                    skill_object.model_dump(mode="json"),
+                    sort_keys=True,
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n"
+            ).encode()
+            skill_snapshot = skill_snapshot_dir / f"{skill_id}.json"
+            skill_snapshot.write_bytes(snapshot_bytes)
+            skill_snapshot_hashes[str(skill_snapshot.relative_to(run_dir))] = sha256(
+                snapshot_bytes
+            ).hexdigest()
+            source_skill = REPOSITORY_ROOT / "src" / "skills" / f"{skill_id}.v1.json"
+            source_core = REPOSITORY_ROOT / "src" / "skills" / "climate_core.v1.json"
+            for source_path in (source_core, source_skill):
+                raw_path = skill_snapshot_dir / "source" / source_path.name
+                raw_path.parent.mkdir(parents=True, exist_ok=True)
+                raw_bytes = source_path.read_bytes()
+                raw_path.write_bytes(raw_bytes)
+                skill_snapshot_hashes[str(raw_path.relative_to(run_dir))] = sha256(
+                    raw_bytes
+                ).hexdigest()
+        prompt_snapshot = run_dir / "snapshots" / "prompts" / "system_prompt.txt"
+        prompt_snapshot.parent.mkdir(parents=True, exist_ok=True)
+        from ..extraction.prompts import SYSTEM_PROMPT
+
+        prompt_snapshot.write_text(SYSTEM_PROMPT, encoding="utf-8")
+        mock_snapshot_hashes: dict[str, str] = {}
+        if profile.get("provider") == "mock" and profile.get("mock_fixture"):
+            mock_source = root / str(profile["mock_fixture"])
+            if mock_source.is_file():
+                mock_snapshot = run_dir / "snapshots" / "provider" / f"{tier}-mock-fixture.json"
+                mock_snapshot.parent.mkdir(parents=True, exist_ok=True)
+                mock_bytes = mock_source.read_bytes()
+                mock_snapshot.write_bytes(mock_bytes)
+                mock_snapshot_hashes[str(mock_snapshot.relative_to(run_dir))] = sha256(
+                    mock_bytes
+                ).hexdigest()
+        run_profile = dict(profile)
+        if profile.get("provider") == "mock" and mock_snapshot_hashes:
+            run_profile["mock_fixture"] = str(
+                (run_dir / next(iter(mock_snapshot_hashes))).relative_to(root)
+            )
         errors: list[dict[str, str]] = []
         statuses = {
             name: "not_run"
@@ -736,7 +1129,12 @@ def execute_project_evaluation(
             )
         }
         predictions: list[dict[str, Any]] = []
+        cache = RunCache(root, run_id)
+        cache_references: list[dict[str, str]] = []
         labels: list[dict[str, Any] | None] = []
+        calculation_records: list[dict[str, Any]] = []
+        case_pipeline_events: list[dict[str, Any]] = []
+        stage_durations = {name: 0.0 for name in statuses}
         retryable_cases: list[dict[str, str]] = []
         active_document: dict[str, Any] | None = None
         started = time.perf_counter()
@@ -790,7 +1188,9 @@ def execute_project_evaluation(
                         statuses["extract"] = "blocked"
                         continue
                     statuses["parse"] = "running"
+                    stage_started = time.perf_counter()
                     parsed = _document_from_saved(root, document)
+                    stage_durations["parse"] += time.perf_counter() - stage_started
                     statuses["parse"] = "complete"
                     statuses["extract"] = "running"
                     extraction_profile = ExtractionProfile(
@@ -808,39 +1208,157 @@ def execute_project_evaluation(
                             "reported_metadata",
                         ),
                     )
-                    skill = select_skill(category)
+                    skill = skill_objects[category.value]
+                    cache_identities = {
+                        "case": sha256(
+                            str(document.get("case_id", document["document_id"])).encode()
+                        ).hexdigest(),
+                        "model": sha256(
+                            json.dumps(profile, sort_keys=True, default=str).encode()
+                        ).hexdigest(),
+                        "skill": skill.sha256,
+                        "prompt": prompt_hash(),
+                    }
+                    stage_started = time.perf_counter()
+                    mock_usage_total: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
                     if provider == "mock":
-                        result = extract(
-                            parsed,
-                            extraction_profile,
-                            skill,
-                            ModelConfig(
-                                provider="mock",
-                                model_id=str(profile["model_id"]),
-                                model_version=str(profile["model_version"]),
-                            ),
-                            client=MockExtractionClient({}),
+                        mock_usages: Any = {}
+                        mock_client: MockExtractionClient | None = None
+                        mock_responses, mock_usages, mock_failure = _mock_fixture_case(
+                            root,
+                            run_profile,
+                            str(document.get("case_id", document["document_id"])),
+                            tier,
+                        )
+                        if mock_failure:
+                            raise RuntimeError(f"synthetic provider failure: {mock_failure}")
+                        mock_client = MockExtractionClient(
+                            mock_responses if isinstance(mock_responses, list) else [mock_responses]
                         )
                         model_mode = "mock_no_provider_call"
                     else:
+                        mock_usages = {}
+                        mock_client = None
                         assert model_config is not None
-                        result = extract(parsed, extraction_profile, skill, model_config)
                         model_mode = "provider_call_explicit_launch"
+                    from ..verification.retry import run_bounded_repairs
+
+                    max_attempts = (
+                        3
+                        if mode.startswith("Primary")
+                        or (ablation_definition and ablation_definition.judge_retry)
+                        else 1
+                    )
+                    attempt_function = partial(
+                        _extract_attempt,
+                        cache=cache,
+                        project_root=root,
+                        identities=cache_identities,
+                        references=cache_references,
+                        mock_usages=mock_usages,
+                        usage_total=mock_usage_total,
+                        provider=provider,
+                        mock_client=mock_client,
+                        model_config=model_config,
+                        parsed=parsed,
+                        extraction_profile=extraction_profile,
+                        skill=skill,
+                        profile=profile,
+                        expected_source_sha256=str(document["sha256"]),
+                    )
+                    retry_result = run_bounded_repairs(attempt_function, max_attempts=max_attempts)
+                    attempts_used = len(retry_result.attempts)
+                    case_pipeline_events.extend(
+                        {
+                            "event_type": "extraction_attempt",
+                            "case_id": str(document.get("case_id", document["document_id"])),
+                            "attempt_number": attempt.number,
+                            "repair_instruction": attempt.repairable_issue,
+                            "abstention": attempt.ambiguity,
+                            "status": "complete",
+                        }
+                        for attempt in retry_result.attempts
+                    )
+                    if not retry_result.attempts or not isinstance(
+                        retry_result.attempts[-1].output, EPDExtractionResult
+                    ):
+                        raise ValueError("extraction produced no typed result")
+                    result = retry_result.attempts[-1].output
+                    mock_usage = mock_usage_total if provider == "mock" else {}
+                    stage_durations["extract"] += time.perf_counter() - stage_started
                     statuses["extract"] = "complete"
                     statuses["validate_route"] = "running"
+                    stage_started = time.perf_counter()
                     projection = _prediction_projection(result.model_dump(mode="json"))
-                    from ..triage.router import route_case
-                    from ..verification.judge import judge_extraction
-                    from ..verification.validators import ValidationContext
-
-                    judge_result = judge_extraction(
-                        result.model_dump(mode="json"),
-                        context=ValidationContext(
-                            required_fields=("manufacturer", "citations"),
-                            expected_document_sha256=document["sha256"],
-                        ),
+                    pipeline_id = f"{run_id}:{document.get('case_id', document['document_id'])}"
+                    case_id = str(document.get("case_id", document["document_id"]))
+                    handover, handover_reference, validation_facts = _load_validated_handover(
+                        root, project, case_id, str(document["sha256"])
                     )
-                    triage = route_case(judge_result.rubric, judge_result.validation)
+                    pipeline_result = run_case(
+                        RunInput(
+                            case_id=case_id,
+                            project_id=str(project["project_id"]),
+                            run_id=pipeline_id,
+                            extraction=result.model_dump(mode="json"),
+                            handover=handover,
+                            source_hashes=(str(document["sha256"]),),
+                            facts=validation_facts,
+                            required_fields=("manufacturer", "citations"),
+                            expected_source_sha256=str(document["sha256"]),
+                            calculation_optional=True,
+                            route_threshold=Decimal(
+                                str(ablation_definition.theta)
+                                if ablation_definition and ablation_definition.theta is not None
+                                else "0.90"
+                            ),
+                        )
+                    )
+                    if pipeline_result.failures:
+                        errors.extend(
+                            {
+                                "code": "PIPELINE_STAGE_FAILED",
+                                "message": str(item.get("message", "pipeline stage failed")),
+                                "case_id": str(document.get("case_id", document["document_id"])),
+                            }
+                            for item in pipeline_result.failures
+                        )
+                    pipeline_events = [
+                        event.model_dump(mode="json") for event in pipeline_result.events
+                    ]
+                    case_pipeline_events.extend(pipeline_events)
+                    stage_durations["validate_route"] += time.perf_counter() - stage_started
+                    pipeline_state = pipeline_result.state
+                    pipeline_judge_event = next(
+                        (
+                            event
+                            for event in pipeline_events
+                            if event.get("event_type") == "validation_judge"
+                        ),
+                        {},
+                    )
+                    judge_payload = pipeline_judge_event.get("new_values", {}).get(
+                        "judge_result", {}
+                    )
+                    judge_key = cache.key("judge", cache_identities)
+                    judge_path = cache.put("judge", judge_key, judge_payload)
+                    cache_references.append(
+                        {"stage": "judge", "path": str(judge_path.relative_to(root))}
+                    )
+                    triage_state = pipeline_state.value
+                    triage_reason = str(pipeline_judge_event.get("reason_code", "PIPELINE_STAGE"))
+                    if pipeline_state.value in {"NEEDS_REVIEW", "BLOCKED"}:
+                        statuses["hitl"] = "needs_review"
+                    calculated = pipeline_result.result
+                    calculation_records.append(
+                        {
+                            "case_id": case_id,
+                            "status": "complete" if calculated else "NOT RUN",
+                            "result": calculated.model_dump(mode="json") if calculated else None,
+                            "handover_reference": handover_reference,
+                            "pipeline_events": pipeline_events,
+                        }
+                    )
                     statuses["validate_route"] = "complete"
                     citation_count = len(result.citations)
                     numeric_count = (
@@ -848,7 +1366,6 @@ def execute_project_evaluation(
                         + sum(item.value is not None for item in result.conversion_properties)
                         + sum(item.quantity is not None for item in result.declared_units)
                     )
-                    case_id = str(document.get("case_id", document["document_id"]))
                     prediction_record = {
                         "prediction_id": str(uuid4()),
                         "run_id": run_id,
@@ -861,27 +1378,31 @@ def execute_project_evaluation(
                         "prediction_projection": projection,
                         "document_class": category.value,
                         "source_filename": document.get("original_filename", "unknown"),
-                        "source_format": Path(
-                            str(document.get("original_filename", "unknown"))
-                        ).suffix.lstrip(".").casefold()
+                        "source_format": Path(str(document.get("original_filename", "unknown")))
+                        .suffix.lstrip(".")
+                        .casefold()
                         or "unknown",
                         "complexity_class": document.get("complexity_class") or "unclassified",
-                        "complexity_taxonomy_version": project.get(
-                            "complexity_taxonomy_version"
-                        ),
-                        "triage_state": triage.state,
-                        "triage_reason": triage.reason_code,
+                        "complexity_taxonomy_version": project.get("complexity_taxonomy_version"),
+                        "triage_state": triage_state,
+                        "triage_reason": triage_reason,
                         "citation_count": citation_count,
                         "numeric_claim_count": numeric_count,
+                        "usage": mock_usage,
+                        "model_cost": _attributed_cost(profile, mock_usage),
+                        "attempt_count": attempts_used,
                         "generated_at": datetime.now(UTC).isoformat(),
                     }
                     predictions.append(prediction_record)
+                    output_key = cache.key("output", cache_identities)
+                    output_path = cache.put("output", output_key, prediction_record)
+                    cache_references.append(
+                        {"stage": "output", "path": str(output_path.relative_to(root))}
+                    )
                     statuses["hitl"] = "not_run"
-                    statuses["calculate"] = "not_run"
+                    statuses["calculate"] = "complete" if calculated else "not_run"
                     labels.append(
-                        _annotation_labels(root, case_id)
-                        if split != "held_out_test" or final_intent
-                        else None
+                        _annotation_labels(root, case_id) if heldout_labels_allowed else None
                     )
             except Exception as exc:
                 active_stage = next(
@@ -928,7 +1449,7 @@ def execute_project_evaluation(
         else:
             statuses["metrics"] = "not_run"
         statuses["report"] = "complete"
-        profile_hash = (
+        tier_profile_hash_value = (
             sha256(json.dumps(profile, sort_keys=True, default=str).encode()).hexdigest()
             if profile
             else None
@@ -953,7 +1474,7 @@ def execute_project_evaluation(
             else "KIE evaluation; calculation metrics require approved handovers.",
             "tier_id": tier,
             "tier_profile": profile,
-            "tier_profile_sha256": profile_hash,
+            "tier_profile_sha256": tier_profile_hash_value,
             "mode": mode,
             "ablation": ablation,
             "ablation_definition": ablation_definition.model_dump(mode="json")
@@ -981,8 +1502,13 @@ def execute_project_evaluation(
                 for doc in selected_docs
             ],
             "input_case_count": len(selected_docs),
+            "case_ids": sorted(
+                str(doc.get("case_id", doc["document_id"])) for doc in selected_docs
+            ),
             "source_rights": [doc.get("rights_record", {}) for doc in selected_docs],
             "split_manifest_sha256": project.get("split_manifest_sha256", "NA"),
+            "corpus_manifest_sha256": corpus_hash or "NA",
+            "corpus_manifest_reference": project.get("active_corpus_manifest", "NA"),
             "ledger_sha256": (project.get("ledger") or {}).get("source_sha256"),
             "annotation_hashes": sorted(
                 {
@@ -993,7 +1519,8 @@ def execute_project_evaluation(
                         ).encode()
                     ).hexdigest()
                     for doc in selected_docs
-                    if _annotation_labels(root, str(doc.get("case_id", doc["document_id"])))
+                    if heldout_labels_allowed
+                    and _annotation_labels(root, str(doc.get("case_id", doc["document_id"])))
                     is not None
                 }
             ),
@@ -1025,7 +1552,28 @@ def execute_project_evaluation(
                     sort_keys=True,
                 ).encode()
             ).hexdigest(),
-            "parser_hashes": sorted({str(d.get("parser_version")) for d in selected_docs}),
+            "parser_hashes": sorted(
+                {
+                    sha256(
+                        json.dumps(
+                            {
+                                "name": d.get("parser_name"),
+                                "version": d.get("parser_version"),
+                                "configuration": json.loads(
+                                    (root / str(d["parse_artifact"])).read_text(encoding="utf-8")
+                                ).get("configuration", {}),
+                            },
+                            sort_keys=True,
+                        ).encode()
+                    ).hexdigest()
+                    for d in selected_docs
+                }
+            ),
+            "parser_configuration_sha256": parser_identity_hash(
+                root,
+                project,
+                {str(d.get("case_id", d["document_id"])) for d in selected_docs},
+            ),
             "skill_hashes": sorted(
                 {
                     select_skill(DocumentCategory(str(d["category"]))).sha256
@@ -1033,13 +1581,11 @@ def execute_project_evaluation(
                     if d.get("category") in skills
                 }
             ),
-            "analysis_plan_sha256": _file_sha256(
-                REPOSITORY_ROOT / "specs/SPEC_05_Evaluation_Ablation_and_Testing.md"
-            ),
+            "analysis_plan_sha256": frozen_plan_hash or "NA",
             "rubric_source_sha256": _file_sha256(REPOSITORY_ROOT / "src/verification/rubric.py"),
             "calculator_source_sha256": _file_sha256(REPOSITORY_ROOT / "src/calculator/engine.py"),
             "schema_bundle_sha256": _file_sha256(
-                REPOSITORY_ROOT / "specs/contracts/evaluation-schema-digests-1.4.0.txt"
+                REPOSITORY_ROOT / "specs/contracts/evaluation-schema-digests-1.5.0.txt"
             ),
             "extraction_profile_sha256": sha256(
                 json.dumps(
@@ -1070,17 +1616,32 @@ def execute_project_evaluation(
             ),
             "latency_seconds": str(duration),
             "source_bytes_included": False,
+            "cache_references": cache_references,
         }
-        run_dir.mkdir(parents=True, exist_ok=False)
+        manifest["skill_snapshots"] = skill_snapshot_hashes
+        manifest["mock_fixture_snapshots"] = mock_snapshot_hashes
+        manifest["code_sha256"] = {
+            relative: _file_sha256(REPOSITORY_ROOT / relative)
+            for relative in (
+                "src/evaluation/project_runner.py",
+                "src/evaluation/metrics.py",
+                "src/pipeline/runner.py",
+                "src/extraction/client.py",
+                "src/extraction/parsers.py",
+                "src/verification/rubric.py",
+                "src/calculator/engine.py",
+            )
+        }
+        manifest["code_identity_sha256"] = code_identity_hash(REPOSITORY_ROOT)
         stage_events = [
             {
                 "event_type": "stage_state",
                 "stage_id": stage_id,
                 "status": status,
-                "duration_seconds": None,
+                "duration_seconds": str(Decimal(str(round(stage_durations[stage_id], 6)))),
             }
             for stage_id, status in statuses.items()
-        ]
+        ] + case_pipeline_events
         stage_events_payload = "".join(
             json.dumps(item, sort_keys=True) + "\n" for item in stage_events
         )
@@ -1090,8 +1651,10 @@ def execute_project_evaluation(
         calculations_payload = (
             json.dumps(
                 {
-                    "status": "NOT RUN",
-                    "reason": "No approved validated handover references in this evaluation run.",
+                    "status": "complete"
+                    if any(item["status"] == "complete" for item in calculation_records)
+                    else "NOT RUN",
+                    "cases": calculation_records,
                 },
                 sort_keys=True,
                 indent=2,
@@ -1104,17 +1667,38 @@ def execute_project_evaluation(
             "predictions.jsonl": sha256(predictions_payload.encode()).hexdigest(),
             "calculations.json": sha256(calculations_payload.encode()).hexdigest(),
             "stage_events.jsonl": sha256(stage_events_payload.encode()).hexdigest(),
+            str(prompt_snapshot.relative_to(run_dir)): _file_sha256(prompt_snapshot),
+            **skill_snapshot_hashes,
+            **mock_snapshot_hashes,
         }
-        (run_dir / "run_manifest.json").write_text(
-            json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
-        )
+        manifest["cache_hashes"] = {
+            str(item["path"]): _file_sha256(root / str(item["path"])) for item in cache_references
+        }
         (run_dir / "metrics.json").write_text(metrics_payload, encoding="utf-8")
         (run_dir / "predictions.jsonl").write_text(predictions_payload, encoding="utf-8")
         (run_dir / "stage_events.jsonl").write_text(stage_events_payload, encoding="utf-8")
         for item in predictions:
             _atomic_json(root / "predictions" / f"{item['prediction_id']}.json", item)
         (run_dir / "calculations.json").write_text(calculations_payload, encoding="utf-8")
-        generate_run_reports(run_dir)
+        (run_dir / "run_manifest.json").write_text(
+            json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+        )
+        report_paths = generate_run_reports(run_dir)
+        for name, path in report_paths.items():
+            manifest["artifact_hashes"][name] = _file_sha256(path)
+        manifest_without_hash = dict(manifest)
+        manifest_without_hash.pop("manifest_sha256", None)
+        manifest["manifest_sha256"] = sha256(
+            json.dumps(
+                manifest_without_hash,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode()
+        ).hexdigest()
+        (run_dir / "run_manifest.json").write_text(
+            json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+        )
         run_dirs.append(run_dir)
         append_event(
             root,

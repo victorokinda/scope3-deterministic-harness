@@ -1,5 +1,5 @@
 {
-  "$id": "urn:scope3:contracts:1.4.0:AnnotationPass",
+  "$id": "urn:scope3:contracts:1.5.0:AnnotationPass",
   "additionalProperties": false,
   "properties": {
     "annotation_sha256": {
@@ -48,5 +48,5 @@
   ],
   "title": "AnnotationPass",
   "type": "object",
-  "x-schema-version": "1.4.0"
+  "x-schema-version": "1.5.0"
 }

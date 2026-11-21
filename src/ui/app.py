@@ -68,6 +68,36 @@ def _annotation_history(root: Path, case_id: str) -> list[dict[str, Any]]:
     return sorted(records, key=lambda record: int(record["passes"][0]["pass_number"]))
 
 
+def _pick_local_directory(initial_dir: Path | None = None) -> str | None:
+    """Open a native folder dialog on the machine running the Streamlit server."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError as exc:
+        raise RuntimeError(
+            "The native folder picker is unavailable. Enter the server-local path in the field."
+        ) from exc
+
+    try:
+        window = tk.Tk()
+        window.withdraw()
+        window.attributes("-topmost", True)
+        try:
+            chosen = filedialog.askdirectory(
+                initialdir=str(initial_dir) if initial_dir and initial_dir.is_dir() else None,
+                mustexist=True,
+                title="Choose a local folder",
+            )
+        finally:
+            window.destroy()
+    except tk.TclError as exc:
+        raise RuntimeError(
+            "The native folder picker needs a desktop session on the machine running Streamlit. "
+            "Enter the server-local path in the field instead."
+        ) from exc
+    return chosen or None
+
+
 def _write_profile_form(st: Any, root: Path, project: dict[str, Any], tier: str) -> None:
     prior = project.get("tiers", {}).get(tier, {})
     st.markdown(f"#### {tier}")
@@ -251,9 +281,15 @@ def main() -> None:
     default_path = str(default_workspace_path())
     with st.sidebar:
         st.subheader("Project")
-        root_text = st.text_input(
-            "Workspace directory", value=st.session_state.get("project_path", default_path)
-        )
+        st.session_state.setdefault("project_path", default_path)
+        if st.button("Choose workspace folder", icon=":material/folder_open:"):
+            try:
+                chosen = _pick_local_directory(Path(st.session_state["project_path"]))
+                if chosen:
+                    st.session_state["project_path"] = chosen
+            except RuntimeError as exc:
+                st.error(str(exc))
+        root_text = st.text_input("Workspace directory", key="project_path")
         root = Path(root_text).expanduser().resolve()
         project_name = st.text_input("Project name", value=root.name)
         if st.button("Create or open project"):
@@ -273,6 +309,9 @@ def main() -> None:
         st.warning("Create or open a local project to begin. No workspace is created on render.")
         return
     project_id = str(project["project_id"])
+    if st.session_state.get("document_folder_workspace") != str(root):
+        st.session_state["document_folder"] = str(root)
+        st.session_state["document_folder_workspace"] = str(root)
     tab_project, tab_intake, tab_annotation, tab_evaluation, tab_review, tab_results = st.tabs(
         [
             "Project setup",
@@ -434,8 +473,20 @@ def main() -> None:
                     st.error(f"Source purge blocked: {exc}")
     with tab_intake:
         st.subheader("Document folder selection and inventory")
-        source_folder = Path(st.text_input("Local document folder", value="")).expanduser()
-        inventory = inventory_folder(source_folder)
+        st.caption(
+            "The selected project workspace is the starting folder. Choose another local "
+            "folder if your source documents are stored separately."
+        )
+        if st.button("Choose document folder", icon=":material/folder_open:"):
+            try:
+                chosen = _pick_local_directory(Path(st.session_state["document_folder"]))
+                if chosen:
+                    st.session_state["document_folder"] = chosen
+            except RuntimeError as exc:
+                st.error(str(exc))
+        source_text = st.text_input("Local document folder", key="document_folder")
+        source_folder = Path(source_text).expanduser().resolve() if source_text.strip() else None
+        inventory = inventory_folder(source_folder) if source_folder else []
         existing = {
             doc.get("source_reference", doc.get("original_filename"))
             for doc in project.get("documents", [])

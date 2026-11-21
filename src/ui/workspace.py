@@ -97,12 +97,17 @@ def create_project(root: Path, name: str, *, retention_days: int | None = None) 
         "comparisons",
         "exports",
         "events",
+        "corpus",
+        "plans",
+        "splits",
+        "cache/runs",
+        "held_out/consumed",
     ):
         (root / directory).mkdir(parents=True, exist_ok=True)
         if os.name == "posix":
             (root / directory).chmod(0o700)
     project: dict[str, Any] = {
-        "contract_version": "0.2.0",
+        "contract_version": "0.2.1",
         "project_id": str(uuid4()),
         "name": name.strip() or root.name,
         "created_at": datetime.now(UTC).isoformat(),
@@ -126,6 +131,10 @@ def create_project(root: Path, name: str, *, retention_days: int | None = None) 
         "ablation_reference_tier": None,
         "complexity_taxonomy_version": None,
         "complexity_classes": [],
+        "annotation_protocol": {
+            "required_pass_numbers": [1],
+            "require_independent_annotator": False,
+        },
         "tiers": {},
         "annotators": {"owner_id": "", "additional_ids": []},
         "annotation_delay_days": None,
@@ -151,6 +160,7 @@ def create_project(root: Path, name: str, *, retention_days: int | None = None) 
         "ablation_reference_tier": project["ablation_reference_tier"],
         "complexity_taxonomy_version": project.get("complexity_taxonomy_version"),
         "complexity_classes": project.get("complexity_classes", []),
+        "annotation_protocol": project.get("annotation_protocol", {}),
     }
     _atomic_json(config_path, project)
     append_event(root, "project_created", {"project_id": project["project_id"]})
@@ -160,7 +170,7 @@ def create_project(root: Path, name: str, *, retention_days: int | None = None) 
 def load_project(root: Path) -> dict[str, Any]:
     root = _assert_outside_git(root)
     payload = json.loads((root / "project.json").read_text(encoding="utf-8"))
-    if not isinstance(payload, dict) or payload.get("contract_version") != "0.2.0":
+    if not isinstance(payload, dict) or payload.get("contract_version") not in {"0.2.0", "0.2.1"}:
         raise ValueError("unsupported or invalid local project manifest")
     from ..models.evaluation import EvaluationProject, TierProfile
 
@@ -197,6 +207,9 @@ def save_project(
         "source_rights": project.get("source_rights", []),
         "primary_tiers": project["primary_tiers"],
         "ablation_reference_tier": project["ablation_reference_tier"],
+        "complexity_taxonomy_version": project.get("complexity_taxonomy_version"),
+        "complexity_classes": project.get("complexity_classes", []),
+        "annotation_protocol": project.get("annotation_protocol", {}),
     }
     from ..models.evaluation import EvaluationProject
 
@@ -501,6 +514,30 @@ def append_annotation(
         blind_to_predictions=blind_to_predictions,
         annotation_sha256=pass_hash,
     )
+    case_key = sha256(case_id.encode("utf-8")).hexdigest()[:24]
+    record_dir = root / "annotations" / "records" / case_key
+    record_dir.mkdir(parents=True, exist_ok=True)
+    existing_records = [
+        json.loads(path.read_text(encoding="utf-8")) for path in record_dir.glob("*.json")
+    ]
+    latest: dict[str, Any] = max(
+        existing_records,
+        key=lambda item: max(
+            (int(entry.get("pass_number", 0)) for entry in item.get("passes", [])),
+            default=0,
+        ),
+        default={},
+    )
+    prior_passes = latest.get("passes", [])
+    expected_number = max((int(item.get("pass_number", 0)) for item in prior_passes), default=0) + 1
+    if pass_number != expected_number:
+        raise ValueError(f"annotation pass must be appended in order; expected {expected_number}")
+    if existing_records:
+        project = load_project(root)
+        if project.get("annotation_protocol", {}).get("require_independent_annotator") and any(
+            item.get("annotator_id") == annotator_id for item in prior_passes
+        ):
+            raise ValueError("annotation protocol requires a distinct annotator for this pass")
     annotation = AnnotationRecord(
         annotation_id=str(uuid4()),
         case_id=case_id,
@@ -508,12 +545,11 @@ def append_annotation(
         source_sha256=source_sha256,
         annotation_version=f"pass-{pass_number}-{labels_hash[:12]}",
         guideline_sha256=guideline_sha256,
-        passes=(annotation_pass,),
+        passes=tuple(
+            [AnnotationPass.model_validate(item) for item in prior_passes] + [annotation_pass]
+        ),
         labels_sha256=labels_hash,
     )
-    case_key = sha256(case_id.encode("utf-8")).hexdigest()[:24]
-    record_dir = root / "annotations" / "records" / case_key
-    record_dir.mkdir(parents=True, exist_ok=True)
     path = record_dir / f"{annotation.annotation_version}.json"
     if path.exists():
         raise ValueError("this exact annotation version already exists; edits append a new pass")
