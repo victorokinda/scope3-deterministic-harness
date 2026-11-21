@@ -98,6 +98,67 @@ def _pick_local_directory(initial_dir: Path | None = None) -> str | None:
     return chosen or None
 
 
+def _pick_local_file(initial_dir: Path | None = None) -> str | None:
+    """Open a native file dialog on the machine running the Streamlit server."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError as exc:
+        raise RuntimeError(
+            "The native file picker is unavailable. Enter the server-local path in the field."
+        ) from exc
+    try:
+        window = tk.Tk()
+        window.withdraw()
+        window.attributes("-topmost", True)
+        try:
+            chosen = filedialog.askopenfilename(
+                initialdir=str(initial_dir) if initial_dir and initial_dir.is_dir() else None,
+                filetypes=[("Ledger files", "*.csv *.json"), ("All files", "*.*")],
+                title="Choose a CSV or JSON ledger",
+            )
+        finally:
+            window.destroy()
+    except tk.TclError as exc:
+        raise RuntimeError(
+            "The native file picker needs a desktop session on the machine running Streamlit. "
+            "Enter the server-local path in the field instead."
+        ) from exc
+    return chosen or None
+
+
+def _workspace_input_layout(root: Path) -> tuple[Path, Path]:
+    """Resolve conventional input folders without confusing them with app storage."""
+    raw_documents = root / "raw_documents"
+    if raw_documents.is_dir():
+        document_folder = raw_documents
+    elif any(
+        path.is_file() and path.suffix.casefold() in SUPPORTED_DOCUMENT_SUFFIXES
+        for path in root.iterdir()
+    ):
+        document_folder = root
+    else:
+        document_folder = raw_documents
+
+    ledger_folder = root / "ledger"
+    return document_folder, ledger_folder if ledger_folder.is_dir() else root
+
+
+def _find_workspace_ledgers(folder: Path) -> list[Path]:
+    """Find likely input ledgers while skipping project-generated ledger artifacts."""
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in folder.rglob("*"):
+        if not path.is_file() or path.suffix.casefold() not in SUPPORTED_LEDGER_SUFFIXES:
+            continue
+        relative_parts = path.relative_to(folder).parts
+        if any(part.casefold() in {"rows", "source"} for part in relative_parts[:-1]):
+            continue
+        found.append(path.resolve())
+    return sorted(found, key=lambda path: path.as_posix().casefold())
+
+
 def _write_profile_form(st: Any, root: Path, project: dict[str, Any], tier: str) -> None:
     prior = project.get("tiers", {}).get(tier, {})
     st.markdown(f"#### {tier}")
@@ -309,9 +370,13 @@ def main() -> None:
         st.warning("Create or open a local project to begin. No workspace is created on render.")
         return
     project_id = str(project["project_id"])
-    if st.session_state.get("document_folder_workspace") != str(root):
-        st.session_state["document_folder"] = str(root)
-        st.session_state["document_folder_workspace"] = str(root)
+    if st.session_state.get("input_layout_workspace") != str(root):
+        default_documents, default_ledger = _workspace_input_layout(root)
+        st.session_state["document_folder"] = str(default_documents)
+        candidates = _find_workspace_ledgers(default_ledger)
+        st.session_state["ledger_file"] = str(candidates[0]) if len(candidates) == 1 else ""
+        st.session_state["input_layout_workspace"] = str(root)
+        st.session_state["ledger_folder"] = str(default_ledger)
     tab_project, tab_intake, tab_annotation, tab_evaluation, tab_review, tab_results = st.tabs(
         [
             "Project setup",
@@ -473,10 +538,7 @@ def main() -> None:
                     st.error(f"Source purge blocked: {exc}")
     with tab_intake:
         st.subheader("Document folder selection and inventory")
-        st.caption(
-            "The selected project workspace is the starting folder. Choose another local "
-            "folder if your source documents are stored separately."
-        )
+        st.caption("Detected workspace inputs: documents and ledger are selected independently.")
         if st.button("Choose document folder", icon=":material/folder_open:"):
             try:
                 chosen = _pick_local_directory(Path(st.session_state["document_folder"]))
@@ -647,7 +709,32 @@ def main() -> None:
                         parse_obj = json.loads(parse_path.read_text(encoding="utf-8"))
                         st.json(parse_obj)
         st.subheader("Ledger selection and row validation")
-        ledger_path = Path(st.text_input("Ledger file path (CSV or JSON)", value="")).expanduser()
+        ledger_folder = Path(st.session_state["ledger_folder"])
+        st.caption(f"Ledger folder: `{ledger_folder}`")
+        if st.button("Choose ledger file", icon=":material/description:"):
+            try:
+                chosen = _pick_local_file(ledger_folder)
+                if chosen:
+                    st.session_state["ledger_file"] = chosen
+                    st.session_state["detected-ledger-choice"] = chosen
+            except RuntimeError as exc:
+                st.error(str(exc))
+        detected_ledgers = _find_workspace_ledgers(ledger_folder)
+        if len(detected_ledgers) > 1:
+            ledger_options = [""] + [str(path) for path in detected_ledgers]
+            current_ledger = st.session_state.get("ledger_file", "")
+            if current_ledger not in ledger_options:
+                current_ledger = ""
+            selected_ledger = st.selectbox(
+                "Detected workspace ledgers",
+                ledger_options,
+                index=ledger_options.index(current_ledger),
+                key="detected-ledger-choice",
+            )
+            if selected_ledger:
+                st.session_state["ledger_file"] = selected_ledger
+        ledger_text = st.text_input("Ledger file path (CSV or JSON)", key="ledger_file")
+        ledger_path = Path(ledger_text).expanduser() if ledger_text.strip() else None
         st.caption(
             "SPEC_01 ledgers: UTF-8 CSV or JSON array. Header maps use exact, versioned aliases."
         )
@@ -655,7 +742,10 @@ def main() -> None:
         ledger_evidence_class = st.selectbox(
             "Ledger evidence class", ["unclassified", "real", "synthetic"], index=0
         )
-        if st.button("Import and validate ledger", disabled=not ledger_path.is_file()):
+        if st.button(
+            "Import and validate ledger",
+            disabled=not ledger_path or not ledger_path.is_file(),
+        ):
             try:
                 imported_ledger = import_ledger(
                     root,

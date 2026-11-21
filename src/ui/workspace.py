@@ -84,6 +84,7 @@ def create_project(root: Path, name: str, *, retention_days: int | None = None) 
     if config_path.exists():
         return load_project(root)
     for directory in (
+        "raw_documents",
         "sources",
         "ledger/source",
         "ledger/rows",
