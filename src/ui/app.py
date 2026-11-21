@@ -3,7 +3,7 @@
 import importlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
 
@@ -68,63 +68,22 @@ def _annotation_history(root: Path, case_id: str) -> list[dict[str, Any]]:
     return sorted(records, key=lambda record: int(record["passes"][0]["pass_number"]))
 
 
-def _pick_local_directory(initial_dir: Path | None = None) -> str | None:
-    """Open a native folder dialog on the machine running the Streamlit server."""
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except ImportError as exc:
-        raise RuntimeError(
-            "The native folder picker is unavailable. Enter the server-local path in the field."
-        ) from exc
-
-    try:
-        window = tk.Tk()
-        window.withdraw()
-        window.attributes("-topmost", True)
-        try:
-            chosen = filedialog.askdirectory(
-                initialdir=str(initial_dir) if initial_dir and initial_dir.is_dir() else None,
-                mustexist=True,
-                title="Choose a local folder",
-            )
-        finally:
-            window.destroy()
-    except tk.TclError as exc:
-        raise RuntimeError(
-            "The native folder picker needs a desktop session on the machine running Streamlit. "
-            "Enter the server-local path in the field instead."
-        ) from exc
-    return chosen or None
-
-
-def _pick_local_file(initial_dir: Path | None = None) -> str | None:
-    """Open a native file dialog on the machine running the Streamlit server."""
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except ImportError as exc:
-        raise RuntimeError(
-            "The native file picker is unavailable. Enter the server-local path in the field."
-        ) from exc
-    try:
-        window = tk.Tk()
-        window.withdraw()
-        window.attributes("-topmost", True)
-        try:
-            chosen = filedialog.askopenfilename(
-                initialdir=str(initial_dir) if initial_dir and initial_dir.is_dir() else None,
-                filetypes=[("Ledger files", "*.csv *.json"), ("All files", "*.*")],
-                title="Choose a CSV or JSON ledger",
-            )
-        finally:
-            window.destroy()
-    except tk.TclError as exc:
-        raise RuntimeError(
-            "The native file picker needs a desktop session on the machine running Streamlit. "
-            "Enter the server-local path in the field instead."
-        ) from exc
-    return chosen or None
+def _save_uploaded_file(uploaded: Any, destination_root: Path) -> Path:
+    """Save a browser upload beneath its workspace staging directory safely."""
+    relative = PurePosixPath(str(uploaded.name).replace("\\", "/"))
+    if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
+        raise ValueError("uploaded filename contains an unsafe path")
+    destination = destination_root.joinpath(*relative.parts).resolve()
+    destination_root = destination_root.resolve()
+    if destination != destination_root and destination_root not in destination.parents:
+        raise ValueError("uploaded file must stay inside the workspace input folder")
+    content = uploaded.getvalue()
+    if len(content) > 100 * 1024 * 1024:
+        raise ValueError("uploaded file exceeds the 100 MiB intake limit")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not destination.is_file() or destination.read_bytes() != content:
+        destination.write_bytes(content)
+    return destination
 
 
 def _workspace_input_layout(root: Path) -> tuple[Path, Path]:
@@ -343,24 +302,16 @@ def main() -> None:
     with st.sidebar:
         st.subheader("Project")
         st.session_state.setdefault("project_path", default_path)
-        if st.button("Choose workspace folder", icon=":material/folder_open:"):
-            try:
-                chosen = _pick_local_directory(Path(st.session_state["project_path"]))
-                if chosen:
-                    st.session_state["project_path"] = chosen
-            except RuntimeError as exc:
-                st.error(str(exc))
-        root_text = st.text_input("Workspace directory", key="project_path")
+        root_text = st.text_input("Workspace directory (server-local path)", key="project_path")
         root = Path(root_text).expanduser().resolve()
         project_name = st.text_input("Project name", value=root.name)
         if st.button("Create or open project"):
             try:
-                st.session_state["project_path"] = str(root)
                 create_project(root, project_name)
                 st.success("Project workspace ready.")
                 st.rerun()
-            except OSError as exc:
-                st.error(f"Workspace blocked: {type(exc).__name__}")
+            except (OSError, ValueError) as exc:
+                st.error(f"Workspace blocked: {exc}")
     project = None
     try:
         project = load_project(root)
@@ -538,14 +489,28 @@ def main() -> None:
                     st.error(f"Source purge blocked: {exc}")
     with tab_intake:
         st.subheader("Document folder selection and inventory")
-        st.caption("Detected workspace inputs: documents and ledger are selected independently.")
-        if st.button("Choose document folder", icon=":material/folder_open:"):
+        st.caption(
+            "Detected workspace inputs: documents and ledger are selected independently. "
+            "Folder uploads use your browser and are copied into raw_documents/."
+        )
+        document_uploads = st.file_uploader(
+            "Select a document folder to upload",
+            type=[suffix.lstrip(".") for suffix in sorted(SUPPORTED_DOCUMENT_SUFFIXES)],
+            accept_multiple_files="directory",
+            max_upload_size=100,
+            key="document-folder-upload",
+            help=(
+                "Choose a folder; supported PDF, HTML, and XLSX files are staged in this workspace."
+            ),
+        )
+        if document_uploads:
+            raw_documents = root / "raw_documents"
             try:
-                chosen = _pick_local_directory(Path(st.session_state["document_folder"]))
-                if chosen:
-                    st.session_state["document_folder"] = chosen
-            except RuntimeError as exc:
-                st.error(str(exc))
+                for uploaded in document_uploads:
+                    _save_uploaded_file(uploaded, raw_documents)
+                st.session_state["document_folder"] = str(raw_documents)
+            except (OSError, ValueError) as exc:
+                st.error(f"Could not stage uploaded document: {exc}")
         source_text = st.text_input("Local document folder", key="document_folder")
         source_folder = Path(source_text).expanduser().resolve() if source_text.strip() else None
         inventory = inventory_folder(source_folder) if source_folder else []
@@ -711,14 +676,19 @@ def main() -> None:
         st.subheader("Ledger selection and row validation")
         ledger_folder = Path(st.session_state["ledger_folder"])
         st.caption(f"Ledger folder: `{ledger_folder}`")
-        if st.button("Choose ledger file", icon=":material/description:"):
+        ledger_upload = st.file_uploader(
+            "Select a CSV or JSON ledger",
+            type=["csv", "json"],
+            key="ledger-file-upload",
+            max_upload_size=100,
+            help="Uploaded ledger files are staged in this workspace under ledger/input/.",
+        )
+        if ledger_upload:
             try:
-                chosen = _pick_local_file(ledger_folder)
-                if chosen:
-                    st.session_state["ledger_file"] = chosen
-                    st.session_state["detected-ledger-choice"] = chosen
-            except RuntimeError as exc:
-                st.error(str(exc))
+                uploaded_ledger = _save_uploaded_file(ledger_upload, root / "ledger" / "input")
+                st.session_state["ledger_file"] = str(uploaded_ledger)
+            except (OSError, ValueError) as exc:
+                st.error(f"Could not stage uploaded ledger: {exc}")
         detected_ledgers = _find_workspace_ledgers(ledger_folder)
         if len(detected_ledgers) > 1:
             ledger_options = [""] + [str(path) for path in detected_ledgers]
