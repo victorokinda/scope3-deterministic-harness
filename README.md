@@ -1,161 +1,236 @@
-# Scope 3 Deterministic Divide Harness
+# Scope 3 Deterministic Divide Harness (v2)
 
 ## What problem this project addresses
 
-Construction product declarations and IT equipment product reports describe emissions in different formats, units, lifecycle boundaries, product variants, and scenarios. A procurement ledger usually describes what was purchased in yet another format. Turning those sources into a Scope 3 estimate requires a person to locate evidence, decide whether the product matches, interpret the reported unit and boundary, reconcile quantities, calculate emissions, and retain an audit trail.
+Construction Environmental Product Declarations (EPDs) and IT equipment Product Carbon Footprints / Product Environmental Reports (PCFs / PERs) report emissions across inconsistent formats, units, lifecycle boundaries, product variants, and embedded charts, while procurement ledgers describe purchased items in yet another format. Turning these documents into auditable Scope 3 Category 1 and Category 2 estimates normally requires repetitive manual extraction, unit reconciliation, calculation, and documentation.
 
-This project is a local Python workbench for that process. It is designed to reduce repetitive document review while making unsupported claims and calculations visible. It is an evaluation prototype and accounting aid, not an autonomous verifier or assurance opinion.
+This repository is a lean local Python proof-of-concept (**v2**) implementing the **Deterministic Divide**: AI models locate, interpret, and cite evidence from unstructured supplier reports, while all emissions calculations and unit conversions execute solely in versioned, offline, deterministic Python code following GHG Protocol methods. Items with incomplete provenance, missing unit bridges, or ambiguity are routed to Human-in-the-Loop (HITL) review rather than silently coerced.
+
+---
 
 ## How the system works
 
-The core design is the **Deterministic Divide**: language models can locate and classify source claims, but the approved calculation is performed by versioned Python code using validated inputs, decimal arithmetic, and dimensional checks.
+The harness processes procurement data and supplier declarations through four stages backed by a single versioned SQLite database (`~/.local/share/scope3-harness/scope3_v2.db` by default):
 
 ```mermaid
 flowchart LR
-    L[Procurement ledger] --> I[Ingest and hash]
-    D[EPD / PCF / PER] --> I
-    I --> P[Parse pages, tables, citations]
-    P --> K[Extract claims with evidence]
-    K --> V[Validate, judge, route]
-    V -->|clear and supported| C[Deterministic calculator]
-    V -->|ambiguous or unsupported| H[Human review]
-    H -->|new versioned decision| V
-    C --> R[Result and calculation trace]
-    I --> A[Append-only run lineage]
-    K --> A
-    V --> A
-    H --> A
-    C --> A
+    L[Procurement Ledger<br/>CSV / JSON / XLSX] --> IL[Flexible Ledger Ingest<br/>+ USEEIO Lookup]
+    D[EPDs / PCFs / PERs<br/>PDF / HTML / XLSX] --> ID[Document Ingest<br/>PyMuPDF / Docling + Chart VLM]
+    ID --> DB[(Versioned SQLite DB<br/>Cached by SHA-256)]
+    IL --> DB
+    IL -->|Spend Amount + EEIO| CS[Deterministic Spend-Based<br/>Baseline Calculator]
+    DB --> K[Skill-Guided KIE<br/>Schema-Constrained, Zero Math]
+    K --> J{Provenance-Completeness<br/>Judging Loop}
+    J -->|Complete Provenance| CP[Deterministic Unit Conversion<br/>& Supplier-Specific Calculator]
+    J -->|Incomplete / Ambiguous| H[HITL Workbench<br/>& Ground-Truthing]
+    H -->|Approved Override| CP
+    CS --> R[Results, Comparisons<br/>& Provenance Exports]
+    CP --> R
 ```
 
-In practice, the pipeline hashes and parses source documents and ledger rows; extracts product, unit, indicator, lifecycle, boundary, scenario, and bridge claims with citations; validates those claims; and routes hard failures or ambiguity to review. Only an eligible, typed handover reaches the calculator. Each material decision and calculation is recorded in a run manifest for verification and replay.
+### 1. Ingestion & Versioned Storage
+- **Procurement ledger (`src/ingestion/flexible_ledger.py`)**: Accepts CSV, JSON, and XLSX ledgers with automatic header-alias detection (`quantity`, physical `unit`, `unit_price`, `total_price`, `currency`, `purchase_date`, `description`, `supplier`, `eeio_sector`, and `linked_document_id` / `candidate_id`). Optional auto-linking resolves `candidate_id` values via a sibling `candidates/candidate_register.csv`.
+- **Supplier documents (`src/ingestion/pipeline.py`, `src/ingestion/parsers.py`)**: Parses PDFs with **PyMuPDF** or **Docling** (retaining table row/column structure and page coordinates) plus HTML and XLSX captures. Documents are stored in SQLite keyed by `(sha256, parser_name, parser_version)` so subsequent runs fetch parsed content from the database without re-ingesting.
+- **Targeted chart VLM fallback**: During PDF ingestion, pages with visual chart cues (pie/bar charts, lifecycle breakdowns) are detected automatically. When enabled, only those pages are rendered and sent to a multimodal VLM to transcribe chart values with page citations; otherwise they are flagged in provenance for HITL review.
 
-The calculator does not receive an LLM client and must not depend on network access. Missing or unsupported physical bridges remain exceptions or abstentions; the system must not invent a density or convert between incompatible dimensions.
+### 2. KIE & Climate Reasoning (`src/extraction/`, `src/verification/`)
+- **Schema-constrained extraction**: An LLM (or offline heuristic client for local testing) extracts only the variables required for the calculation—retaining verbatim source spans, page/element citations, epistemic status, and explicit `MND`/`INA` declarations without zero-coercion or in-model arithmetic.
+- **Category skill files (`src/skills/`)**: Document-type skills (`construction_epd.v1.json`, `it_equipment_pcf.v1.json`) merge with shared provenance rules (`climate_core.v1.json`), are SHA-256 hashed per run, and can be iterated and ranked independently of calculator code.
+- **Provenance-completeness judging loop**: A bounded loop (up to 3 attempts) evaluates source hash integrity, citation linkage, declared unit, indicator, and cradle-to-gate boundary (`A1-A3`). Only items with a complete provenance package advance automatically to the deterministic calculator.
 
-## Current status
+### 3. Deterministic Calculators (`src/calculator/`)
+All emissions math executes in offline, model-free Python using `Decimal` arithmetic and `Pint` dimensional validation (enforced statically by `tests/arch/test_deterministic_divide.py`):
+- **Spend-based baseline (`src/calculator/eeio.py`)**: Matches each ledger row to curated US EPA USEEIO v2.0.1-411 factors (`data/eeio/useeio_v2_factors.json`) with explicit match rationale and computes baseline emissions via `CalculationMethod.SPEND_BASED`.
+- **Supplier-specific calculation (`src/calculator/engine.py`, `units.py`, `bridges.py`)**: Converts compatible SI/imperial units (`kg`, `g`, `lb`, `metric_ton`, `m^2`, `ft^2`, `m^3`, `yd^3`, `board_foot`, `linear_meter`, `linear_foot`, `piece`, etc.), resolves evidenced physical conversion bridges (e.g., density/grammage) when present, and emits formula-level `CalculationTrace` records. Incompatible dimensions or missing bridges route cleanly to HITL instead of guessing.
 
-Phases 1–6 are implemented; see [BUILD_PROGRESS.md](BUILD_PROGRESS.md) for gate evidence and history caveats. Phase 0.2-A is merged to `main`. The 0.2-B branch/tag exists separately; current `main` now exposes project `evaluate run` and `list` through the C project runner. B still has material open requirements, so the [as-built record](docs/09_0.2_As_Built.md) remains DRAFT. The 0.2-C workbench and D reporting features are committed in current `main` history (PR #13; implementation commit `8de5f17`). The Phase 0 tag exists, but its commit is not in current `main` history.
+### 4. HITL Workbench, Ground-Truthing & Provenance
+- **HITL queue**: Displays flagged extractions alongside judge reasons, source citations, and extracted payloads. Approving an override logs the reviewer decision and immediately runs the deterministic calculator.
+- **Ground-truthing**: Allows human review and gold-label entry per ingested document in SQLite, serving as the reference baseline for both Optimization and Capstone runs.
+- **Two-stage provenance**: Ingestion provenance traces every variable back to its document SHA-256, page, and table/block coordinate; KIE provenance logs skill hash, model identity, judge outcome, and parameter selections. Together they link end-to-end into every calculation trace.
 
-The workbench supports local project creation, supported document intake and parsing, CSV/JSON ledger validation and pairing, append-only gold annotation passes, tier profile setup, explicit evaluation launch, review and validated calculation, metrics, run history, verification, and source-free report downloads. Model-backed execution requires complete pinned profiles, configured credentials, and an explicit launch; no provider was contacted for this build. Synthetic tests are workflow evidence, not real performance evidence. There is no reviewed real corpus, and held-out scoring remains gated.
+---
 
 ## Get started
 
-### Requirements and installation
+### Requirements & installation
 
-- Python `>=3.11,<3.14` (the project declares Python 3.11–3.13).
-- [`uv`](https://docs.astral.sh/uv/).
-- Git and a shell at the repository root.
+- Python `>=3.11,<3.14`
+- [`uv`](https://docs.astral.sh/uv/)
 
-Install the core project and the extras used for development, native PDF/XLSX ingestion, the optional extraction adapter, and the Streamlit UI:
+Install core dependencies, ingestion, LLM extraction, Streamlit UI, and dev tools:
 
-```sh
+```bash
 uv sync --extra dev --extra ingestion --extra extraction --extra ui
 ```
 
-If local OCR/layout parsing through Docling is needed, install all extras instead:
+To include local **Docling** PDF layout/OCR parsing as well:
 
-```sh
+```bash
 uv sync --all-extras
 ```
 
-Validate the checked-in contracts and see the available CLI commands:
+Verify the installation and inspect available CLI commands:
 
-```sh
-uv run scope3-harness contracts validate
+```bash
+uv run scope3-harness --version
 uv run scope3-harness --help
 ```
 
-### Run the synthetic pipeline end to end
+### Option A: Quickstart via the 6-tab Streamlit wizard
 
-These commands use a bundled synthetic case. They make no model or network calls. Use a new run ID each time because run records are immutable and IDs cannot be overwritten.
+Launch the interactive wizard:
 
-```sh
-RUN_ID="synthetic-smoke-$(date -u +%Y%m%d%H%M%S)"
-MANIFEST="/tmp/${RUN_ID}.json"
-
-uv run scope3-harness calc fixture clean-a1-a3
-uv run scope3-harness extract fixture clean-a1-a3 --offline
-uv run scope3-harness run --offline \
-  --case clean-a1-a3 \
-  --run-id "$RUN_ID" \
-  --output "$MANIFEST"
-uv run scope3-harness verify "$MANIFEST"
-uv run scope3-harness replay "$RUN_ID"
-```
-
-The pipeline command should report `state=CALCULATED`; verification should report `manifest verified`; replay should print the stored handover hash and a result hash. The run is also saved under ignored `data/runs/`. The manifest above is written to `/tmp`. Both contain synthetic data only.
-
-To inspect the evaluation plumbing, run one configuration or all four:
-
-```sh
-uv run scope3-harness evaluate --offline --config D --split synthetic
-make ablation
-```
-
-These legacy commands inspect the registered synthetic fixtures and do not run a benchmark. For project-scoped evaluation, use the CLI or UI:
-
-```sh
-uv run scope3-harness evaluate run --project PATH --split development \
-  --tier frontier_high --tier mid --tier low --skill construction_epd
-uv run scope3-harness evaluate list --project PATH
-```
-
-The CLI uses the same runner as the UI. Caller-supplied skill snapshots and a frozen project-specific analysis plan remain open requirements; see the [A–D traceability checklist](docs/10_0.2_Requirement_Traceability.md).
-
-### Open the local review workbench
-
-For a headless launch check:
-
-```sh
-uv run scope3-harness ui-smoke
-```
-
-To launch the interactive local workbench:
-
-```sh
+```bash
 make ui
+# or: uv run scope3-harness ui
 ```
 
-The `ui` extra is required. Reviewer IDs in this local prototype provide event attribution; they are not authenticated identities or access controls.
+Walk through the six tabs in order:
+1. **1. Project** — Select run mode (`Default`, `Optimization`, or `Capstone`), SQLite DB path, parser (`pymupdf` / `docling`), chart VLM toggle, model settings, and target F1.
+2. **2. Ledger** — Upload or point to a CSV/JSON/XLSX procurement ledger, inspect detected column mappings and USEEIO baseline estimates, and save to SQLite.
+3. **3. EPDs & PCFs** — Select a local folder or upload supplier documents into the versioned SQLite DB (already-ingested files are skipped via SHA-256 cache) and link ledger rows to documents.
+4. **4. KIE & calc** — Zero-input execution view with a live progress bar and streaming decision log covering EEIO baselines, KIE extraction, judging, unit conversion, and deterministic calculations.
+5. **5. HITL & ground truth** — Switch between the **HITL review queue** (approve overrides and recalculate) and **Ground-truth annotation** (label documents for Optimization & Capstone evaluation).
+6. **6. Results** — Compare Spend-Based Baseline vs. Supplier-Specific tCO2e with KPI cards, bar charts, calculation trace inspection, and CSV/JSON provenance downloads.
 
-The default project directory is `~/.local/share/scope3-harness/projects/default`, outside the repository. The UI accepts an editable local workspace path and offers a native OS folder picker for the workspace and document inventory folder. The document folder initially follows the selected project workspace, but can be changed independently. A blank document folder inventories nothing (it does not fall back to the repository working directory). The picker opens on the machine running Streamlit and requires that machine to have a desktop session; paths and files are local to the Streamlit process. The CSV/JSON ledger selector remains an editable file path. Source files are retained in the project workspace; exports omit source bytes and ledger rows by default. Complexity classes are project-configured after discovery, versioned, and locked when the family split is frozen.
+### Option B: Quickstart via CLI
 
-## Optional provider configuration
+1. **Ingest a folder of EPDs / PCFs / PERs into SQLite** (subsequent runs reuse cached parses automatically):
+   ```bash
+   uv run scope3-harness ingest-docs /path/to/raw_documents --parser pymupdf
+   # Optional: --parser docling --chart-vlm --db /custom/path/scope3.db
+   ```
 
-The workbench supports OpenAI, OpenAI-compatible endpoints, local OpenAI-compatible endpoints, and explicit mock profiles. It stores only API-key environment-variable names, never credential values. Set the referenced variables in the launching shell; do not put secrets in project files. Remote processing requires project authorization and a separate explicit launch action. Provider/model IDs have not been exercised in this build.
+2. **Load a procurement ledger** (CSV, JSON, or XLSX; auto-resolves `candidate_id` if a sibling `candidates/candidate_register.csv` exists):
+   ```bash
+   uv run scope3-harness ingest-ledger /path/to/ledger.csv
+   ```
+
+3. **Run the pipeline (`default` mode)**:
+   ```bash
+   # Offline heuristic smoke test (no API key required)
+   uv run scope3-harness run --mode default
+
+   # Live LLM run (example with OpenAI)
+   export OPENAI_API_KEY="sk-..."
+   uv run scope3-harness run --mode default \
+     --provider openai \
+     --model gpt-4o \
+     --model-version 2024-08-06
+   ```
+
+4. **Run Optimization mode (CLI-first AI-agent skill tuning loop)**:
+   ```bash
+   uv run scope3-harness optimize \
+     --skill src/skills/construction_epd.v1.json \
+     --provider openai \
+     --model gpt-4o \
+     --model-version 2024-08-06 \
+     --target-f1 0.95
+   ```
+   Outputs machine-readable JSON with field-level Precision, Recall, F1, provenance pass rate, and per-document diffs; exits `0` when `target_met` is true and `1` otherwise so an automated agent can iterate on skill files until the target is achieved.
+
+5. **Run Capstone mode (multi-tier benchmark & report artifact generation)**:
+   ```bash
+   # Offline smoke run
+   uv run scope3-harness capstone --output-dir data/capstone_exports --offline
+
+   # Live multi-tier benchmark (frontier / mid / budget)
+   uv run scope3-harness capstone --output-dir data/capstone_exports --no-offline
+   ```
+   Disaggregates performance by corpus type (`construction_epd` vs. `it_equipment_pcf`) and generates `method.md`, `results.md`, `discussion.md`, `capstone_metrics.csv`, and `capstone_summary.json`.
+
+---
+
+## Project modes & configurations
+
+### Run modes
+
+| Mode | Purpose | Typical workflow |
+|---|---|---|
+| **`default`** | Fast end-to-end execution with lean provenance logging | First run to verify ledger + document ingestion, spend baselines, KIE extraction, HITL routing, and calculations. |
+| **`optimization`** | CLI-first skill evaluation loop against SQLite `ground_truth` | Orchestrated by an AI agent comparing and refining `src/skills/*.json` until hitting the configured `--target-f1`. |
+| **`capstone`** | End-to-end evaluation across model tiers & corpus types | Runs the corpus through `frontier`, `mid`, and `budget` models and exports Method, Results, and Discussion artifacts for the capstone report. |
+
+### Model & provider configuration
+
+The KIE extraction client (`src/extraction/client.py`) and chart VLM reader (`src/ingestion/pipeline.py`) enforce pinned, reproducible inference settings:
+
+- **Supported providers**: `offline` (local deterministic heuristic, zero network calls), `openai`, `openai-compatible` (custom base URL), and `local` (e.g., Ollama / vLLM / LM Studio OpenAI-compatible server).
+- **Pinned model identity**: `--model` and `--model-version` must be explicit; `"latest"` is rejected by `ModelConfig`.
+- **Temperature**: Fixed at `0` for deterministic extraction (`SPEC_02`).
+- **Credentials**: API keys are **never stored** in SQLite, `ui_config.yaml`, or exports. Configure only the environment variable name (`--api-key-env`, default `OPENAI_API_KEY`) and export the secret in your shell or local `.env` file:
+
+```bash
+# Direct provider key (default env var used by CLI & UI Tab 1)
+export OPENAI_API_KEY="sk-..."
+
+# Optional SCOPE3_-prefixed environment settings (loaded by src/config.py / .env)
+export SCOPE3_MODEL_PROVIDER="openai"
+export SCOPE3_MODEL_ID="gpt-4o"
+export SCOPE3_MODEL_VERSION="2024-08-06"
+export SCOPE3_MODEL_API_KEY="sk-..."
+export SCOPE3_HITL_THRESHOLD="0.90"
+```
+
+For local or OpenAI-compatible endpoints (e.g., Ollama, vLLM, OpenRouter), set `--provider local` or `--provider openai-compatible` and configure the endpoint URL in your `RunConfig` / `ModelConfig`.
+
+### UI configuration (`src/ui/ui_config.yaml`)
+
+Every visible UI label, mode description, tab title/icon, default database path, parser option, target F1, HITL threshold, and Capstone tier list is driven by [`src/ui/ui_config.yaml`](src/ui/ui_config.yaml).
+
+To override UI configuration without editing tracked files, point `SCOPE3_UI_CONFIG` to your own YAML file:
+
+```bash
+export SCOPE3_UI_CONFIG="/path/to/my_ui_config.yaml"
+uv run scope3-harness ui
+```
+
+### Climate skill files (`src/skills/`)
+
+Skill files are versioned JSON documents:
+- `src/skills/climate_core.v1.json` — Shared provenance, citation, and no-arithmetic rules merged into every category skill.
+- `src/skills/construction_epd.v1.json` — EN 15804 / ISO 14025 terminology, GWP sub-indicators, and abstention rules.
+- `src/skills/it_equipment_pcf.v1.json` — Manufacturer PCF/PER boundary, configuration, and scenario rules.
+
+Pass any candidate skill file directly to `run --skill <path>` or `optimize --skill <path>` to test variations without modifying calculator code.
+
+---
 
 ## Common development commands
 
-| Task | Command |
+| Task | Command | Notes |
+|---|---|---|
+| Install standard extras | `make setup` | Installs `dev`, `ingestion`, `extraction`, `ui` |
+| Lint & format check | `make lint` | Runs `ruff check` and `ruff format --check` across `src` and `tests` |
+| Strict type check (core) | `make typecheck` | Runs `mypy --strict` on `src/calculator` and `src/models` |
+| Run full test suite | `make test` | Runs unit, integration, property, UI AppTest, and architecture tests |
+| Deterministic-divide guard | `make test-arch` | Verifies `src/calculator/` has zero LLM or network imports/calls |
+| Headless UI smoke check | `uv run scope3-harness ui-smoke` | Boots the 6-tab Streamlit wizard via `AppTest` |
+| Launch interactive UI | `make ui` | Starts Streamlit wizard locally |
+
+---
+
+## Repository map & data handling
+
+| Path | Responsibility |
 |---|---|
-| Install every optional extra | `make setup` |
-| Lint and format check | `make lint` |
-| Type check | `make typecheck` |
-| Run test suite | `make test` |
-| Check deterministic-divide architecture guard | `make test-arch` |
-| Run A–D synthetic evaluation inventory | `make ablation` |
-| Run interactive UI | `make ui` |
+| `src/store/` | Versioned SQLite persistence ([`db.py`](src/store/db.py)) for projects, parsed documents, ledger items, runs, extractions, judgements, calculations, HITL reviews, and ground truth. |
+| `src/calculator/` | Strictly offline deterministic GHG Protocol calculators: [`engine.py`](src/calculator/engine.py), [`eeio.py`](src/calculator/eeio.py), [`units.py`](src/calculator/units.py), [`bridges.py`](src/calculator/bridges.py), [`modules.py`](src/calculator/modules.py). |
+| `src/ingestion/` | Flexible CSV/JSON/XLSX ledger loader ([`flexible_ledger.py`](src/ingestion/flexible_ledger.py)), DB-cached PyMuPDF/Docling + chart VLM ingestion ([`pipeline.py`](src/ingestion/pipeline.py), [`parsers.py`](src/ingestion/parsers.py)), coordinates, tables, and fingerprinting. |
+| `src/extraction/` | Instructor/OpenAI structured extraction adapter, grounding validators, profiles, prompts, and skill loader. |
+| `src/verification/` & `src/triage/` | Deterministic validators, M/B/F rubric judge, bounded repair retry, and triage routing. |
+| `src/pipeline/` | End-to-end v2 runner ([`v2_runner.py`](src/pipeline/v2_runner.py)) bridging KIE → Judge → Deterministic Calculator + HITL recalculation, plus core state-machine runner. |
+| `src/evaluation/` | Metric primitives ([`metrics.py`](src/evaluation/metrics.py)) plus Optimization and Capstone benchmark modes ([`modes.py`](src/evaluation/modes.py)). |
+| `src/lineage/` | Canonical JSON hashing, event chains, and manifest verification. |
+| `src/skills/` | Versioned JSON climate reasoning skills (`climate_core`, `construction_epd`, `it_equipment_pcf`). |
+| `src/ui/` | Config-driven 6-tab Streamlit wizard ([`app.py`](src/ui/app.py), [`ui_config.yaml`](src/ui/ui_config.yaml), `tabs/tab1_project.py`–`tab6_results.py`). |
+| `src/cli.py` | Lean Typer CLI entrypoint (`scope3-harness`). |
+| `data/eeio/` | Curated US EPA USEEIO v2.0.1-411 spend-based emission factors ([`useeio_v2_factors.json`](data/eeio/useeio_v2_factors.json)). |
+| `specs/` & `docs/` | Architecture specs (`SPEC_00`–`SPEC_05`), capstone proposal, literature catalog, and research dossier. |
+| `tests/` | Unit, integration (including full v2 SQLite/pipeline/UI tests), property, and architecture-guard tests. |
 
-The optional Docling parser has not been runtime-exercised according to the current progress record. A real-data parser or model evaluation has not been run.
-
-## Repository map and data handling
-
-| Location | What belongs there |
-|---|---|
-| `specs/` | Normative contracts, traceability, schemas, historical Phase 7 decisions, and 0.2 build decisions. Start with [specs/README.md](specs/README.md). |
-| `specs/prompts/` | v0.1 implementation/readiness prompts. The 0.2 build prompts are linked from the build playbook. |
-| `docs/` | Project background, architecture/orchestration guides, evaluation protocol, 0.2 build playbook, and corpus-agent instructions. |
-| `src/` | Runtime code: ingestion, extraction, verification, triage, calculator, pipeline, lineage, UI, and evaluation plumbing. |
-| `tests/` | Unit, integration, property, architecture-guard tests, and labeled synthetic fixtures. |
-| `data/raw_epds/` | Local source-document area; keep raw/restricted documents out of Git unless separately approved. |
-| `data/procurement_ledgers/` | Local ledger area; minimize and protect supplier or project data. |
-| `data/ground_truth/` | Local annotation/label area; access-control real labels and preserve their version history. |
-| `data/parsed_cache/` | Parser artifacts; cache identity depends on source and parser configuration. |
-| `data/audit_manifests/` | Manifests or review artifacts; do not place credentials or unrestricted personal/supplier data here. |
-| `data/runs/` | Local immutable pipeline runs; ignored by Git. |
-
-The repository ignores local data by default. Evaluation does not require free-use rights, but source provenance, access basis, project authorization, restrictions, retention, and export handling must be recorded. Keep raw files in a project-configured access-controlled local workspace outside Git; reports do not include source bytes by default. See the [corpus acquisition instructions](docs/prompts/agent_corpus_acquisition.md) and [0.2 build decisions](specs/PHASE_8_0_2_BUILD_DECISIONS.md). Provider credentials and unminimized ledger rows should not be committed.
-
-## Evaluation: where to start
-
-Read the [evaluation protocol](docs/07_Evaluation_and_Ablation_Playbook.md) before acquiring or labeling cases. The [0.2 build playbook](docs/08_0.2_Evaluation_Build_Playbook.md) documents implementation and gates; the [as-built draft](docs/09_0.2_As_Built.md) and [A–D traceability checklist](docs/10_0.2_Requirement_Traceability.md) record actual behavior and remaining blockers. Reports and comparisons are generated only from saved artifacts. Metrics without suitable gold or calculation evidence remain `NA` or `NOT RUN`.
+### Data handling & version archive
+- **Local storage outside Git**: By default, the SQLite database lives at `~/.local/share/scope3-harness/scope3_v2.db`. Keep raw supplier PDFs, procurement ledgers, `.env` files, and local `.db` files outside Git.
+- **No secrets in artifacts**: Exports (CSV results, provenance JSON, Capstone Markdown snippets) contain only extracted claims, citations, and calculation traces—never API keys or raw source document bytes.
+- **Phase 0.2 archive**: The earlier Phase 0.2 governance build is preserved intact at Git tag `v0.2-archive` for reference.
