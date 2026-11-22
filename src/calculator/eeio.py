@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -85,7 +86,7 @@ def match_eeio_factor(
     best: tuple[int, EEIOFactor, str] | None = None
     for factor in catalog:
         for kw in factor.keywords:
-            if kw in text:
+            if re.search(rf"\b{re.escape(kw)}\b", text):
                 score = len(kw)
                 if best is None or score > best[0]:
                     best = (score, factor, kw)

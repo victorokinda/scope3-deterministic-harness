@@ -77,7 +77,7 @@
       "sector_name": "Electronic computer manufacturing (servers & workstations)",
       "category": "it_equipment_pcf",
       "kg_co2e_per_usd": "0.194",
-      "keywords": ["server", "rack server", "blade", "workstation", "laptop", "notebook", "desktop", "compute", "gpu"]
+      "keywords": ["server", "rack server", "blade", "workstation", "laptop", "notebook", "desktop", "compute", "gpu", "latitude", "inspiron", "macbook", "thinkpad", "thinksystem", "thinkcentre", "ideapad", "ideacentre"]
     },
     {
       "factor_id": "USEEIO-334112",

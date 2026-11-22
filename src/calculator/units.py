@@ -50,6 +50,7 @@ ALIASES: dict[str, str] = {
     "cubic yards": "yd^3",
     "board foot": "board_foot",
     "board feet": "board_foot",
+    "board_foot": "board_foot",
     "piece": "piece",
     "pieces": "piece",
     "unit": "piece",
@@ -69,6 +70,7 @@ ALIASES: dict[str, str] = {
     "linear_meter": "linear_meter",
     "m": "linear_meter",
     "ft": "linear_foot",
+    "linear_foot": "linear_foot",
     "linear foot": "linear_foot",
     "linear foot cable": "linear_foot",
     "kwh": "kWh",
@@ -106,10 +108,10 @@ def _pint_registry() -> Any:
     )
     definitions = (
         "meter = [length] = m",
-        "m2 = meter ** 2 = m^2",
-        "m3 = meter ** 3 = m^3",
-        "ft2 = 0.09290304 * m2 = ft^2",
-        "yd3 = 0.764554857984 * m3 = yd^3",
+        "m2 = meter ** 2",
+        "m3 = meter ** 3",
+        "ft2 = 0.09290304 * m2",
+        "yd3 = 0.764554857984 * m3",
         "board_foot = 0.002359737216 * m3",
         "kg = [mass] = kilogram",
         "g = 0.001 * kg = gram",
@@ -178,12 +180,15 @@ def convert_activity(value: Decimal, source: str, target: str) -> Decimal:
 
 def validate_dimensions(source: str, target: str) -> None:
     registry = _pint_registry()
+    pint_map = {"m^2": "m2", "m^3": "m3", "ft^2": "ft2", "yd^3": "yd3"}
     source_unit = map_unit(source).canonical
     target_unit = map_unit(target).canonical
+    source_pint = pint_map.get(source_unit, source_unit)
+    target_pint = pint_map.get(target_unit, target_unit)
     try:
         if (
-            registry.parse_units(source_unit).dimensionality
-            != registry.parse_units(target_unit).dimensionality
+            registry.parse_units(source_pint).dimensionality
+            != registry.parse_units(target_pint).dimensionality
         ):
             raise calculation_error(
                 ExceptionCode.ERR_UNIT_INCOMPATIBLE,
