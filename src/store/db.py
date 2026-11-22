@@ -222,6 +222,31 @@ class HarnessDB:
             ).fetchone()
         return self._decode_doc(row) if row else None
 
+    def find_cached_document(
+        self, sha256: str, parser_name: str | None = None
+    ) -> dict[str, Any] | None:
+        """Fast indexed lookup avoiding deserializing unrelated documents."""
+        with self._connect() as conn:
+            if parser_name:
+                row = conn.execute(
+                    """
+                    SELECT * FROM documents
+                    WHERE sha256 = ? AND parser_name = ?
+                    ORDER BY parse_version DESC LIMIT 1
+                    """,
+                    (sha256, parser_name),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT * FROM documents
+                    WHERE sha256 = ?
+                    ORDER BY parse_version DESC LIMIT 1
+                    """,
+                    (sha256,),
+                ).fetchone()
+        return self._decode_doc(row) if row else None
+
     def get_document(self, document_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
@@ -284,10 +309,28 @@ class HarnessDB:
             )
         return self.get_document(document_id), True  # type: ignore[return-value]
 
-    def list_documents(self) -> list[dict[str, Any]]:
+    def list_documents(self, *, include_parsed: bool = True) -> list[dict[str, Any]]:
+        cols = (
+            "*"
+            if include_parsed
+            else (
+                "document_id, sha256, filename, source_path, media_type, category, "
+                "parser_name, parser_version, parse_version, chart_findings_json, provenance_json, ingested_at"
+            )
+        )
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM documents ORDER BY ingested_at DESC").fetchall()
-        return [self._decode_doc(r) for r in rows]
+            rows = conn.execute(
+                f"SELECT {cols} FROM documents ORDER BY ingested_at DESC"
+            ).fetchall()
+        if include_parsed:
+            return [self._decode_doc(r) for r in rows]
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["chart_findings"] = json.loads(d.pop("chart_findings_json"))
+            d["provenance"] = json.loads(d.pop("provenance_json"))
+            out.append(d)
+        return out
 
     def update_document_category(self, document_id: str, category: str) -> None:
         with self._connect() as conn:

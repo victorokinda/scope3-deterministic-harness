@@ -94,7 +94,7 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                         fresh += 1
             st.success(f"Done: {fresh} newly parsed, {cached} reused from DB cache.")
 
-    docs = db.list_documents()
+    docs = db.list_documents(include_parsed=False)
     if docs:
         st.divider()
         st.markdown(f"**Versioned documents in SQLite ({len(docs)})**")
@@ -105,7 +105,6 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                     "filename": d["filename"],
                     "category": d["category"],
                     "parser": f"{d['parser_name']} ({d['parser_version']})",
-                    "pages": len(d["parsed"].get("pages", [])),
                     "charts_detected": len(d.get("chart_findings", [])),
                     "parse_version": d["parse_version"],
                     "sha256": d["sha256"][:12] + "...",

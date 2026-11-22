@@ -53,7 +53,7 @@ def main() -> None:
         st.markdown(f"### {cfg['app']['title']}")
         st.caption(cfg["app"]["subtitle"])
         st.divider()
-        docs = db.list_documents()
+        docs = db.list_documents(include_parsed=False)
         items = db.list_ledger_items(project_id)
         runs = db.list_runs(project_id)
         gt = db.list_ground_truth()

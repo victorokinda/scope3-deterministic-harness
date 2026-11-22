@@ -219,29 +219,26 @@ def ingest_file_to_db(
     doc_id = str(uuid5(NAMESPACE_URL, f"scope3-doc:{digest}"))
     media_type = SUPPORTED_DOC_SUFFIXES[suffix]
 
-    # Fast cache check in SQLite before touching heavy parsers
-    existing_docs = [d for d in db.list_documents() if d["sha256"] == digest]
-    for existing in existing_docs:
-        if suffix != ".pdf" or existing["parser_name"] == parser_choice:
-            parsed = existing["parsed"]
-            pages = parsed.get("pages", [])
-            tables = sum(len(p.get("tables", [])) for p in pages)
-            c_pages = tuple(
-                int(c["page_number"])
-                for c in existing.get("chart_findings", [])
-                if "page_number" in c
-            )
-            return IngestOutcome(
-                document_id=existing["document_id"],
-                filename=existing["filename"],
-                sha256=digest,
-                category=existing["category"],
-                parser_name=existing["parser_name"],
-                cached=True,
-                page_count=len(pages),
-                table_count=tables,
-                chart_pages=c_pages,
-            )
+    # Fast single-row cache check in SQLite before touching heavy parsers
+    existing = db.find_cached_document(digest, parser_choice if suffix == ".pdf" else None)
+    if existing is not None:
+        parsed = existing["parsed"]
+        pages = parsed.get("pages", [])
+        tables = sum(len(p.get("tables", [])) for p in pages)
+        c_pages = tuple(
+            int(c["page_number"]) for c in existing.get("chart_findings", []) if "page_number" in c
+        )
+        return IngestOutcome(
+            document_id=existing["document_id"],
+            filename=existing["filename"],
+            sha256=digest,
+            category=existing["category"],
+            parser_name=existing["parser_name"],
+            cached=True,
+            page_count=len(pages),
+            table_count=tables,
+            chart_pages=c_pages,
+        )
 
     chart_pages: list[int] = []
     chart_findings: list[dict[str, Any]] = []

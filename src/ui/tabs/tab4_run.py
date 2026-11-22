@@ -21,7 +21,7 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
     st.caption(tab_cfg["caption"])
 
     items = db.list_ledger_items(project_id)
-    docs = db.list_documents()
+    docs = db.list_documents(include_parsed=False)
 
     with st.container(border=True):
         c1, c2, c3, c4 = st.columns(4)

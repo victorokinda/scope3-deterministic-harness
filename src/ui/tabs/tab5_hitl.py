@@ -116,7 +116,7 @@ def _render_hitl_queue(db: HarnessDB, project_id: str) -> None:
 
 
 def _render_ground_truthing(db: HarnessDB) -> None:
-    docs = db.list_documents()
+    docs = db.list_documents(include_parsed=False)
     if not docs:
         st.info(
             "Ingest documents in Tab 3 before creating ground-truth annotations.",
@@ -138,7 +138,7 @@ def _render_ground_truthing(db: HarnessDB) -> None:
         format_func=lambda x: doc_labels[x],
         key="gt_doc_select",
     )
-    doc = next(d for d in docs if d["document_id"] == chosen_id)
+    doc = db.get_document(chosen_id) or next(d for d in docs if d["document_id"] == chosen_id)
     prior = existing_gt.get(chosen_id, {}).get("expected", {})
 
     c_left, c_right = st.columns([3, 2])
