@@ -15,6 +15,7 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "item_id": ("item_id", "ledger_row_id", "row_id", "line_id", "po_line", "id", "sku"),
     "description": (
         "description",
+        "product_reference",
         "item_description",
         "product",
         "product_name",
@@ -23,7 +24,14 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
         "name",
     ),
     "supplier": ("supplier", "supplier_name", "vendor", "supplier_id", "manufacturer"),
-    "purchase_date": ("purchase_date", "date", "order_date", "invoice_date", "acquisition_date"),
+    "purchase_date": (
+        "purchase_date",
+        "purchase_year",
+        "date",
+        "order_date",
+        "invoice_date",
+        "acquisition_date",
+    ),
     "quantity": ("quantity", "qty", "purchased_quantity", "volume", "amount_physical"),
     "unit": ("unit", "purchase_unit", "uom", "unit_of_measure", "physical_unit"),
     "unit_price": ("unit_price", "price_per_unit", "unit_cost"),
@@ -40,6 +48,7 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "eeio_sector": ("eeio_sector", "sector", "naics", "eeio_code", "spend_category"),
     "linked_document_id": (
         "linked_document_id",
+        "candidate_id",
         "document_id",
         "document_ids",
         "epd_id",

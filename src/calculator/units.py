@@ -21,20 +21,56 @@ ALIASES: dict[str, str] = {
     "g": "g",
     "gram": "g",
     "grams": "g",
+    "lb": "lb",
+    "lbs": "lb",
+    "pound": "lb",
+    "pounds": "lb",
     "metric_ton": "metric_ton",
     "tonne": "metric_ton",
     "t": "metric_ton",
     "m2": "m^2",
     "m²": "m^2",
     "m^2": "m^2",
+    "ft2": "ft^2",
+    "ft^2": "ft^2",
+    "sq ft": "ft^2",
+    "square foot": "ft^2",
+    "square feet": "ft^2",
+    "square foot installed": "ft^2",
+    "square foot installed board": "ft^2",
+    "square foot membrane": "ft^2",
+    "square foot tile": "ft^2",
+    "square foot veneer": "ft^2",
     "m3": "m^3",
     "m³": "m^3",
     "m^3": "m^3",
+    "yd3": "yd^3",
+    "yd^3": "yd^3",
+    "cubic yard": "yd^3",
+    "cubic yards": "yd^3",
+    "board foot": "board_foot",
+    "board feet": "board_foot",
     "piece": "piece",
     "pieces": "piece",
     "unit": "piece",
+    "each": "piece",
+    "ea": "piece",
+    "laptop": "piece",
+    "server": "piece",
+    "blade server": "piece",
+    "tower server": "piece",
+    "monitor": "piece",
+    "monitor computer": "piece",
+    "storage enclosure": "piece",
+    "workstation": "piece",
+    "desktop": "piece",
+    "switch": "piece",
+    "block": "piece",
     "linear_meter": "linear_meter",
     "m": "linear_meter",
+    "ft": "linear_foot",
+    "linear foot": "linear_foot",
+    "linear foot cable": "linear_foot",
     "kwh": "kWh",
     "kWh": "kWh",
     "kg_co2e": "kg_CO2e",
@@ -72,11 +108,16 @@ def _pint_registry() -> Any:
         "meter = [length] = m",
         "m2 = meter ** 2 = m^2",
         "m3 = meter ** 3 = m^3",
+        "ft2 = 0.09290304 * m2 = ft^2",
+        "yd3 = 0.764554857984 * m3 = yd^3",
+        "board_foot = 0.002359737216 * m3",
         "kg = [mass] = kilogram",
         "g = 0.001 * kg = gram",
+        "lb = 0.45359237 * kg",
         "metric_ton = 1000 * kg",
         "piece = [count]",
         "linear_meter = meter",
+        "linear_foot = 0.3048 * meter",
         "kWh = [energy]",
         "kg_CO2e = kg",
         "metric_ton_CO2e = 1000 * kg_CO2e",
@@ -104,13 +145,28 @@ class UnitRegistry:
 def convert_activity(value: Decimal, source: str, target: str) -> Decimal:
     source_map, target_map = map_unit(source), map_unit(target)
     validate_dimensions(source, target)
-    factors = {"kg": Decimal(1), "g": Decimal("0.001"), "metric_ton": Decimal(1000)}
     if source_map.canonical == target_map.canonical:
         return value
-    if source_map.canonical in factors and target_map.canonical in factors:
-        with localcontext() as context:
-            context.prec = DECIMAL_PRECISION
-            return value * factors[source_map.canonical] / factors[target_map.canonical]
+    dimension_tables: tuple[dict[str, Decimal], ...] = (
+        {
+            "kg": Decimal(1),
+            "g": Decimal("0.001"),
+            "lb": Decimal("0.45359237"),
+            "metric_ton": Decimal(1000),
+        },
+        {"m^2": Decimal(1), "ft^2": Decimal("0.09290304")},
+        {
+            "m^3": Decimal(1),
+            "yd^3": Decimal("0.764554857984"),
+            "board_foot": Decimal("0.002359737216"),
+        },
+        {"linear_meter": Decimal(1), "linear_foot": Decimal("0.3048")},
+    )
+    for table in dimension_tables:
+        if source_map.canonical in table and target_map.canonical in table:
+            with localcontext() as context:
+                context.prec = DECIMAL_PRECISION
+                return value * table[source_map.canonical] / table[target_map.canonical]
     if {source_map.canonical, target_map.canonical} == {"kg_CO2e", "metric_ton_CO2e"}:
         return value / Decimal(1000) if source_map.canonical == "kg_CO2e" else value * Decimal(1000)
     raise calculation_error(

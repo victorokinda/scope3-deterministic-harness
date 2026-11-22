@@ -78,15 +78,54 @@ def ingest_ledger(
     ledger_file: Annotated[Path, typer.Argument(help="CSV, JSON, or XLSX procurement ledger.")],
     db_path: Annotated[Path, typer.Option("--db", help="SQLite DB path.")] = DEFAULT_DB_PATH,
     project_id: Annotated[str, typer.Option("--project", help="Project ID.")] = "default",
+    candidate_register: Annotated[
+        Path | None,
+        typer.Option(
+            "--register",
+            help="Optional candidate_register.csv mapping candidate_id -> PDF filename.",
+        ),
+    ] = None,
 ) -> None:
-    """Load a procurement ledger into SQLite."""
+    """Load a procurement ledger into SQLite (optionally resolving candidate_id via register)."""
+    import csv as _csv
+
     db = HarnessDB(db_path)
     result = load_flexible_ledger(ledger_file)
+
+    reg_path = candidate_register
+    if reg_path is None:
+        sibling = ledger_file.resolve().parent.parent / "candidates" / "candidate_register.csv"
+        if sibling.is_file():
+            reg_path = sibling
+    cand_to_file: dict[str, str] = {}
+    if reg_path is not None and reg_path.is_file():
+        with reg_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            for row in _csv.DictReader(handle):
+                cid = (row.get("candidate_id") or "").strip()
+                raw_path = (
+                    row.get("storage_uri")
+                    or row.get("local_file_path")
+                    or row.get("file_path")
+                    or row.get("filename")
+                    or ""
+                ).strip()
+                if cid and raw_path:
+                    cand_to_file[cid] = Path(raw_path).name
+
+    linked_resolved = 0
+    for item in result.items:
+        lid = item.get("linked_document_id")
+        if lid and lid in cand_to_file:
+            doc = db.get_document(cand_to_file[lid])
+            item["linked_document_id"] = doc["document_id"] if doc else cand_to_file[lid]
+            linked_resolved += 1
+
     count = db.replace_ledger_items(project_id, result.items)
     typer.echo(
         json.dumps(
             {
                 "rows_loaded": count,
+                "linked_resolved": linked_resolved,
                 "column_mapping": result.column_mapping,
                 "warnings": result.warnings,
             },

@@ -214,6 +214,25 @@ def _parse_error(
     )
 
 
+def _safe_pdf_box(
+    raw_box: tuple[Any, ...], width: Any, height: Any
+) -> tuple[str, str, str, str] | None:
+    """Clamp minor PDF bleed overshoots to page bounds and normalize safely."""
+    try:
+        w = float(width)
+        h = float(height)
+        x0 = max(0.0, min(float(raw_box[0]), w))
+        y0 = max(0.0, min(float(raw_box[1]), h))
+        x1 = max(0.0, min(float(raw_box[2]), w))
+        y1 = max(0.0, min(float(raw_box[3]), h))
+        if x1 <= x0 or y1 <= y0:
+            return None
+        normalized = normalize_pdf_box((x0, y0, x1, y1), width, height, rotation=0)
+        return cast(tuple[str, str, str, str], tuple(str(v) for v in normalized.bbox))
+    except Exception:
+        return None
+
+
 class PyMuPDFParser:
     """Native-text/layout parser; scanned pages explicitly require OCR fallback."""
 
@@ -255,6 +274,7 @@ class PyMuPDFParser:
                     document_id,
                 )
             pages: list[ParsedPage] = []
+            total_native_chars = 0
             for page_index, page in enumerate(cast(Any, document), start=1):
                 raw = page.get_text("dict", sort=True)
                 blocks: list[LayoutBlock] = []
@@ -270,13 +290,11 @@ class PyMuPDFParser:
                     if not value:
                         continue
                     counter += 1
-                    box = normalize_pdf_box(
+                    canonical_box = _safe_pdf_box(
                         tuple(raw_block["bbox"]),
                         page.mediabox.width,
                         page.mediabox.height,
-                        rotation=0,
                     )
-                    canonical_box = cast(tuple[str, str, str, str], tuple(str(v) for v in box.bbox))
                     blocks.append(
                         LayoutBlock(
                             f"p{page_index}-b{counter}",
@@ -287,35 +305,34 @@ class PyMuPDFParser:
                             original_bbox=canonical_box,
                         )
                     )
-                if (
-                    len(" ".join(block.text for block in blocks).strip())
-                    < self.minimum_native_chars
-                ):
-                    raise _parse_error(
-                        ExceptionCode.OCR_REQUIRED,
-                        f"Page {page_index} has insufficient native text; "
-                        "configured OCR fallback is required.",
-                        document_id,
-                        f"page:{page_index}",
-                    )
+                total_native_chars += len(" ".join(block.text for block in blocks).strip())
                 tables: list[LayoutTable] = []
                 finder = getattr(page, "find_tables", None)
                 if callable(finder):
                     for table_index, found in enumerate(finder().tables, start=1):
                         rows = found.extract()
+                        found_rows = getattr(found, "rows", None) or []
                         cells: list[TableCell] = []
                         for row_index, row in enumerate(rows):
+                            row_cells = (
+                                found_rows[row_index].cells
+                                if row_index < len(found_rows)
+                                and hasattr(found_rows[row_index], "cells")
+                                else ()
+                            )
                             for column_index, value in enumerate(row):
-                                raw_cell = found.cells[row_index * len(row) + column_index]
-                                cell_bbox = None
-                                if raw_cell:
-                                    normalized_cell = normalize_pdf_box(
+                                raw_cell = (
+                                    row_cells[column_index]
+                                    if column_index < len(row_cells)
+                                    else None
+                                )
+                                cell_bbox = (
+                                    _safe_pdf_box(
                                         tuple(raw_cell), page.mediabox.width, page.mediabox.height
                                     )
-                                    cell_bbox = cast(
-                                        tuple[str, str, str, str],
-                                        tuple(str(v) for v in normalized_cell.bbox),
-                                    )
+                                    if raw_cell
+                                    else None
+                                )
                                 cells.append(
                                     TableCell(
                                         f"p{page_index}-t{table_index}-r{row_index}-c{column_index}",
@@ -331,15 +348,7 @@ class PyMuPDFParser:
                         )
                         rect = getattr(found, "bbox", None)
                         table_bbox = (
-                            cast(
-                                tuple[str, str, str, str],
-                                tuple(
-                                    str(v)
-                                    for v in normalize_pdf_box(
-                                        tuple(rect), page.mediabox.width, page.mediabox.height
-                                    ).bbox
-                                ),
-                            )
+                            _safe_pdf_box(tuple(rect), page.mediabox.width, page.mediabox.height)
                             if rect
                             else None
                         )
@@ -362,6 +371,13 @@ class PyMuPDFParser:
                         tuple(blocks),
                         tuple(tables),
                     )
+                )
+            if total_native_chars < self.minimum_native_chars:
+                raise _parse_error(
+                    ExceptionCode.OCR_REQUIRED,
+                    "Document has insufficient native text; configured OCR fallback is required.",
+                    document_id,
+                    "page:1",
                 )
             metadata = {str(k): str(v) for k, v in (document.metadata or {}).items() if v}
             metadata["accuracy_status"] = "not_validated_against_real_reports"
