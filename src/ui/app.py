@@ -291,12 +291,12 @@ def main() -> None:
         st = importlib.import_module("streamlit")
     except ImportError as exc:
         raise RuntimeError("Install the optional ui extra to launch the workbench") from exc
-    st.set_page_config(page_title="Scope 3 Auditor Workbench", layout="wide")
-    st.title("Scope 3 Auditor Workbench")
-    st.caption("Local-only project workflow · synthetic fixtures are not benchmark evidence")
+    st.set_page_config(page_title="Scope 3 KIE Pipeline Workbench", layout="wide")
+    st.title("Scope 3 KIE Pipeline Workbench")
+    st.caption("End-to-end local project workflow for document intake, ledger pairing, annotation, and evaluation.")
     st.info(
         "Paths are local to this machine. Source bytes are excluded from exports by default. "
-        "Local reviewer/annotator IDs are attribution, not authenticated identity."
+        "Local reviewer/annotator IDs are used for attribution, and do not represent an authenticated identity."
     )
     default_path = str(default_workspace_path())
     with st.sidebar:
