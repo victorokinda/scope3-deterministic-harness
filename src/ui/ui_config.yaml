@@ -1,0 +1,73 @@
+app:
+  title: "Scope 3 deterministic divide harness"
+  subtitle: "Evidence-grounded KIE + GHG Protocol deterministic calculations (v2 PoC)"
+  layout: "wide"
+  default_db_path: "~/.local/share/scope3-harness/scope3_v2.db"
+  default_project_id: "default"
+  default_project_name: "Datacenter Scope 3 pilot"
+
+modes:
+  - id: "default"
+    label: "Default"
+    description: "Lean end-to-end run with minimal logging to verify baseline workflow."
+  - id: "optimization"
+    label: "Optimization"
+    description: "CLI-first loop driven by an AI agent comparing and refining KIE skill files against ground truth."
+  - id: "capstone"
+    label: "Capstone"
+    description: "Multi-tier benchmark (frontier / mid / budget) disaggregated by corpus type with report exports."
+
+defaults:
+  parser: "pymupdf"
+  parser_options: ["pymupdf", "docling"]
+  enable_chart_vlm: false
+  target_f1: 0.95
+  hitl_threshold: 0.90
+  reporting_year: 2022
+  provider_options: ["offline", "openai", "openai-compatible", "local"]
+  default_provider: "offline"
+  default_model_id: "offline-heuristic"
+  default_model_version: "1.0"
+  default_api_key_env: "OPENAI_API_KEY"
+  capstone_tiers:
+    - tier: "frontier"
+      provider: "offline"
+      model_id: "offline-frontier"
+      model_version: "1.0"
+      api_key_env: "OPENAI_API_KEY"
+    - tier: "mid"
+      provider: "offline"
+      model_id: "offline-mid"
+      model_version: "1.0"
+      api_key_env: "OPENAI_API_KEY"
+    - tier: "budget"
+      provider: "offline"
+      model_id: "offline-budget"
+      model_version: "1.0"
+      api_key_env: "OPENAI_API_KEY"
+
+tabs:
+  project:
+    label: ":material/tune: 1. Project"
+    heading: "Configure project"
+    caption: "Choose run mode, SQLite store path, parser, and model settings."
+  ledger:
+    label: ":material/table_chart: 2. Ledger"
+    heading: "Load procurement ledger"
+    caption: "Import CSV, JSON, or XLSX, confirm column mapping, and preview USEEIO spend baselines."
+  documents:
+    label: ":material/description: 3. EPDs & PCFs"
+    heading: "Load supplier documents"
+    caption: "Ingest EPDs, PCFs, and PERs into the versioned SQLite database (cached by SHA-256)."
+  run:
+    label: ":material/play_circle: 4. KIE & calc"
+    heading: "KIE extraction & deterministic calculation"
+    caption: "Automated ledger-by-ledger run streaming every extraction, judgement, and calculation decision."
+  hitl:
+    label: ":material/fact_check: 5. HITL & ground truth"
+    heading: "Human-in-the-loop review & ground-truthing"
+    caption: "Resolve uncertain extractions and maintain the human ground-truth baseline."
+  results:
+    label: ":material/analytics: 6. Results"
+    heading: "Emissions results & provenance"
+    caption: "Compare spend-based baselines against supplier-specific calculations and export artifacts."

@@ -1,0 +1,762 @@
+"""Lean v2 end-to-end pipeline: Spend baseline -> KIE -> Provenance Judge -> Deterministic Calc."""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from ..calculator.eeio import calculate_spend_baseline
+from ..calculator.engine import calculate_line
+from ..calculator.units import UnitRegistry, map_unit
+from ..exceptions import CalculatorError
+from ..extraction.client import StructuredExtractionClient, extract
+from ..extraction.profiles import ExtractionProfile
+from ..extraction.skills import ClimateSkill, load_skill, select_skill
+from ..ingestion.parsers import (
+    LayoutBlock,
+    LayoutTable,
+    ParsedDocument,
+    ParsedPage,
+    TableCell,
+)
+from ..models.calculation import ActivityInput, SelectedMetric
+from ..models.config import ModelConfig
+from ..models.enums import CalculationMethod, DocumentCategory, EpistemicStatus, ScopeCategory
+from ..models.extraction import EPDExtractionResult
+from ..store.db import HarnessDB
+from ..verification.judge import judge_extraction
+from ..verification.validators import ValidationContext
+
+EventCallback = Callable[[str, float, str], None]
+
+GWP_NUMBER_RE = re.compile(
+    r"(?:gwp(?:[-_\s]*(?:total|fossil))?|carbon\s*footprint|co2e)[^\d\-]{0,40}(\d+(?:[.,]\d+)?)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class RunConfig:
+    project_id: str = "default"
+    mode: str = "default"
+    model_tier: str = "default"
+    model_provider: str = "offline"
+    model_id: str = "offline-heuristic"
+    model_version: str = "offline-1.0"
+    api_key_env: str = "OPENAI_API_KEY"
+    endpoint: str | None = None
+    skill_path: Path | None = None
+    hitl_threshold: Decimal = Decimal("0.90")
+    max_repair_attempts: int = 3
+    reporting_year: int = 2022
+
+
+def parsed_document_from_db(doc_row: dict[str, Any]) -> ParsedDocument:
+    """Rehydrate a ParsedDocument from the SQLite document record."""
+    payload = doc_row["parsed"]
+    if "pages" in payload and payload["pages"]:
+        pages = []
+        for p in payload["pages"]:
+            blocks = tuple(
+                LayoutBlock(
+                    block_id=b["block_id"],
+                    kind=b["kind"],
+                    text=b["text"],
+                    page_number=int(b["page_number"]),
+                    bbox=tuple(b["bbox"]) if b.get("bbox") else None,
+                    confidence=b.get("confidence"),
+                )
+                for b in p.get("blocks", [])
+            )
+            tables = tuple(
+                LayoutTable(
+                    table_id=t["table_id"],
+                    page_number=int(t["page_number"]),
+                    cells=tuple(
+                        TableCell(
+                            cell_id=c["cell_id"],
+                            text=c["text"],
+                            row_index=int(c["row_index"]),
+                            column_index=int(c["column_index"]),
+                        )
+                        for c in t.get("cells", [])
+                    ),
+                    header_rows=tuple(tuple(r) for r in t.get("header_rows", [])),
+                )
+                for t in p.get("tables", [])
+            )
+            pages.append(
+                ParsedPage(
+                    page_number=int(p["page_number"]),
+                    width=str(p.get("width", "612")),
+                    height=str(p.get("height", "792")),
+                    rotation=int(p.get("rotation", 0)),
+                    blocks=blocks,
+                    tables=tables,
+                )
+            )
+        return ParsedDocument(
+            document_id=doc_row["document_id"],
+            document_sha256=doc_row["sha256"],
+            parser_name=doc_row["parser_name"],
+            parser_version=doc_row["parser_version"],
+            configuration={},
+            pages=tuple(pages),
+        )
+    # Fallback for HTML/XLSX capture
+    capture = payload.get("capture", {})
+    text = str(capture.get("text", "")) or " ".join(
+        str(c.get("displayed_value") or "") for c in capture.get("cells", [])
+    )
+    return ParsedDocument(
+        document_id=doc_row["document_id"],
+        document_sha256=doc_row["sha256"],
+        parser_name=doc_row["parser_name"],
+        parser_version=doc_row["parser_version"],
+        configuration={},
+        pages=(ParsedPage(1, "612", "792", 0, (LayoutBlock("b-1", "text", text or "empty", 1),)),),
+    )
+
+
+class HeuristicOfflineClient:
+    """Deterministic zero-network extraction client for offline smoke tests & baseline demos."""
+
+    def __init__(self, doc_row: dict[str, Any]) -> None:
+        self.doc_row = doc_row
+
+    def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
+        _ = system_prompt
+        parsed = parsed_document_from_db(self.doc_row)
+        category = self.doc_row["category"]
+        first_block = parsed.pages[0].blocks[0] if parsed.pages and parsed.pages[0].blocks else None
+        full_text = "\n".join(b.text for p in parsed.pages for b in p.blocks)
+        table_text = "\n".join(c.text for p in parsed.pages for t in p.tables for c in t.cells)
+        combined = f"{full_text}\n{table_text}"
+
+        match = GWP_NUMBER_RE.search(combined)
+        raw_val = match.group(1).replace(",", ".") if match else None
+        # Find the exact block/page containing the number for grounded citation
+        cite_page = 1
+        cite_elem = first_block.block_id if first_block else "b-1"
+        cite_excerpt = first_block.text[:160] if first_block else self.doc_row["filename"]
+        if raw_val:
+            for p in parsed.pages:
+                for b in p.blocks:
+                    if raw_val in b.text:
+                        cite_page = p.page_number
+                        cite_elem = b.block_id
+                        cite_excerpt = b.text[:160]
+                        break
+
+        # Detect declared unit hint from text (check explicit physical units before piece)
+        lower = combined.casefold()
+        if "m3" in lower or "m^3" in lower or "m³" in lower or "cubic meter" in lower:
+            du_unit, du_raw = "m^3", "1 m3"
+        elif "m2" in lower or "m^2" in lower or "m²" in lower or "square meter" in lower:
+            du_unit, du_raw = "m^2", "1 m2"
+        elif "tonne" in lower or "metric ton" in lower or "1 t " in lower:
+            du_unit, du_raw = "metric_ton", "1 metric_ton"
+        elif "1 kg" in lower or "/kg" in lower or "per kg" in lower:
+            du_unit, du_raw = "kg", "1 kg"
+        elif category == "it_equipment_pcf" or "piece" in lower or "1 server" in lower:
+            du_unit, du_raw = "piece", "1 piece"
+        else:
+            du_unit, du_raw = "kg", "1 kg"
+
+        citations = [
+            {
+                "citation_id": "cit-1",
+                "document_id": self.doc_row["document_id"],
+                "document_sha256": self.doc_row["sha256"],
+                "source_artifact_id": f"db-{self.doc_row['sha256'][:12]}",
+                "page_number": cite_page,
+                "element_id": cite_elem,
+                "text_excerpt": cite_excerpt or self.doc_row["filename"],
+            }
+        ]
+        lifecycle_values = []
+        uncertainties = []
+        if raw_val:
+            lifecycle_values.append(
+                {
+                    "value_id": "val-1",
+                    "indicator_raw": "GWP-total",
+                    "indicator_canonical": "GWP-total",
+                    "module_raw": "A1-A3",
+                    "module_canonical": "A1-A3",
+                    "value_raw": raw_val,
+                    "value": raw_val,
+                    "unit_raw": f"kg CO2e/{du_unit}",
+                    "unit_canonical": f"kg_CO2e/{du_unit}",
+                    "product_variant_id": "var-1",
+                    "scenario_id": "scen-1",
+                    "reported_method": "EN 15804+A2"
+                    if category == "construction_epd"
+                    else "PCF cradle-to-gate",
+                    "boundary_raw": "cradle_to_gate",
+                    "citation_ids": ["cit-1"],
+                    "mapping_status": "mapped",
+                    "epistemic_status": EpistemicStatus.REPORTED.value,
+                }
+            )
+        else:
+            uncertainties.append(
+                {
+                    "code": "NO_GWP_DETECTED_OFFLINE",
+                    "severity": "high",
+                    "message": "Offline heuristic could not locate a GWP value; run with an LLM provider or review in HITL.",
+                    "affected_field_paths": ["/lifecycle_values"],
+                    "citation_ids": ["cit-1"],
+                }
+            )
+        return {
+            "report_title": self.doc_row["filename"],
+            "manufacturer": "Unknown (offline)",
+            "product_variants": [
+                {
+                    "variant_id": "var-1",
+                    "product_name_raw": Path(self.doc_row["filename"]).stem,
+                    "citation_ids": ["cit-1"],
+                }
+            ],
+            "declared_units": [
+                {
+                    "raw_text": du_raw,
+                    "quantity_raw": "1",
+                    "quantity": "1",
+                    "canonical_unit": du_unit,
+                    "unit_mapping_status": "mapped",
+                    "functional_or_declared": "declared",
+                    "epistemic_status": EpistemicStatus.REPORTED.value,
+                    "citation_ids": ["cit-1"],
+                }
+            ],
+            "conversion_properties": [],
+            "lifecycle_values": lifecycle_values,
+            "citations": citations,
+            "uncertainties": uncertainties,
+            "composite_confidence": "0.95" if raw_val else "0.40",
+            "validation_status": "needs_review",
+        }
+
+
+def _resolve_skill(category: str, skill_path: Path | None) -> ClimateSkill:
+    if skill_path is not None and skill_path.is_file():
+        return load_skill(skill_path)
+    cat_enum = (
+        DocumentCategory.IT_EQUIPMENT_PCF
+        if category == "it_equipment_pcf"
+        else DocumentCategory.CONSTRUCTION_EPD
+    )
+    return select_skill(cat_enum)
+
+
+def _check_provenance_completeness(extraction: EPDExtractionResult) -> tuple[bool, list[str]]:
+    """Core v2 judge criterion: complete provenance package required before calculation."""
+    missing: list[str] = []
+    if not extraction.document_sha256:
+        missing.append("Missing document SHA-256")
+    if not extraction.citations:
+        missing.append("Missing source citations")
+    if not extraction.lifecycle_values:
+        missing.append("No lifecycle GWP claim extracted")
+    else:
+        claim = extraction.lifecycle_values[0]
+        if claim.value is None:
+            missing.append("Extracted GWP claim has no numeric value (MND/INA or missing)")
+        if not claim.unit_canonical:
+            missing.append("Missing canonical factor unit")
+        if not claim.citation_ids:
+            missing.append("GWP claim lacks citation link")
+        if claim.module_canonical not in {"A1-A3", "A1", "A2", "A3"}:
+            missing.append(
+                f"Module boundary '{claim.module_canonical}' is not cradle-to-gate A1-A3"
+            )
+    if extraction.uncertainties:
+        for u in extraction.uncertainties:
+            missing.append(f"Uncertainty ({u.code}): {u.message}")
+    return len(missing) == 0, missing
+
+
+def _build_supplier_calculation(
+    *,
+    item: dict[str, Any],
+    extraction: EPDExtractionResult,
+    reporting_year: int,
+    override_value: Decimal | None = None,
+    override_unit: str | None = None,
+) -> tuple[Any, dict[str, Any]]:
+    """Bridge a passed KIE extraction + ledger item into deterministic engine.calculate_line."""
+    if not item.get("quantity") or not item.get("unit"):
+        raise CalculatorError(
+            metadata=type(
+                "M",
+                (),
+                {
+                    "code": "MISSING_PHYSICAL_QUANTITY",
+                    "message": "Ledger item lacks physical quantity/unit",
+                },
+            )()  # type: ignore[arg-type]
+        )
+    claim = extraction.lifecycle_values[0]
+    factor_val = override_value if override_value is not None else claim.value
+    assert factor_val is not None
+    factor_unit = override_unit or claim.unit_canonical or claim.unit_raw
+    qty = Decimal(str(item["quantity"]))
+    purchase_unit_mapped = map_unit(str(item["unit"]))
+
+    selected = SelectedMetric(
+        value_id=claim.value_id,
+        source_document_sha256=extraction.document_sha256,
+        source_value=factor_val,
+        source_unit=factor_unit,
+        canonical_unit=factor_unit,
+        indicator_raw=claim.indicator_raw,
+        indicator_canonical=claim.indicator_canonical,
+        boundary_raw=claim.boundary_raw or "cradle_to_gate",
+        boundary_canonical="cradle_to_gate",
+        scenario_id=claim.scenario_id or "scen-1",
+        product_id=extraction.document_id,
+        product_variant_id=claim.product_variant_id or "var-1",
+        citation_ids=claim.citation_ids,
+        selection_event_id=f"sel-{extraction.extraction_id}",
+    )
+    activity = ActivityInput(
+        ledger_row_id=str(item["item_id"]),
+        quantity_raw=str(item["quantity"]),
+        quantity=qty,
+        purchase_unit_raw=str(item["unit"]),
+        purchase_unit_canonical=purchase_unit_mapped.canonical,
+        product_variant_id=selected.product_variant_id,
+        document_id=extraction.document_id,
+        selected_metric=selected,
+        scope_category=ScopeCategory.CATEGORY_1,
+        scope_category_event_id=f"cat-{item['item_id']}",
+        calculation_method=CalculationMethod.SUPPLIER_SPECIFIC,
+        calculation_method_event_id=f"method-sup-{item['item_id']}",
+        reporting_year=reporting_year,
+        method_rationale=f"Supplier-specific calculation from {extraction.report_title or extraction.document_id} using skill {extraction.skill_id}@{extraction.skill_version}",
+        method_policy_version="v2-supplier-specific-1.0",
+        factor_id=claim.value_id,
+        factor_boundary_status="cradle_to_gate",
+        factor_source_type="supplier_epd_pcf",
+        factor_assurance_status="extracted_and_judged",
+        included_module_ids=(claim.module_canonical,),
+        inclusion_event_ids=(f"inc-{extraction.extraction_id}",),
+        bridge_property_ids=tuple(p.property_id for p in extraction.conversion_properties),
+    )
+    registry = UnitRegistry(conversion_properties=extraction.conversion_properties)
+    calc_result = calculate_line(activity, registry=registry)
+    unit_conv = {
+        "purchase_unit_raw": str(item["unit"]),
+        "purchase_unit_canonical": purchase_unit_mapped.canonical,
+        "factor_unit": factor_unit,
+        "bridge_properties_available": len(extraction.conversion_properties),
+    }
+    return calc_result, unit_conv
+
+
+def run_v2_pipeline(
+    db: HarnessDB,
+    config: RunConfig,
+    *,
+    client_factory: Callable[[dict[str, Any]], StructuredExtractionClient] | None = None,
+    on_event: EventCallback | None = None,
+) -> dict[str, Any]:
+    """Run the full v2 pipeline item-by-item and persist all provenance/results to SQLite."""
+    items = db.list_ledger_items(config.project_id)
+    run_id = db.create_run(
+        project_id=config.project_id,
+        mode=config.mode,
+        model_tier=config.model_tier,
+        model_provider=config.model_provider,
+        model_id=config.model_id,
+    )
+
+    def emit(msg: str, progress: float, stage: str = "pipeline") -> None:
+        if on_event:
+            on_event(msg, progress, stage)
+
+    total = max(len(items), 1)
+    stats = {
+        "run_id": run_id,
+        "items_total": len(items),
+        "spend_baseline_calculated": 0,
+        "supplier_specific_calculated": 0,
+        "hitl_flagged": 0,
+        "total_spend_kg_co2e": Decimal("0"),
+        "total_supplier_kg_co2e": Decimal("0"),
+        "decisions": [],
+    }
+
+    for idx, item in enumerate(items, start=1):
+        pct = idx / total
+        item_id = item["item_id"]
+        desc = item["description"]
+        emit(f"[{idx}/{len(items)}] Processing {item_id}: {desc}", pct * 0.95, "item")
+
+        # 1) Spend-based EEIO baseline (deterministic)
+        if item.get("total_price"):
+            try:
+                spend_res, eeio_match = calculate_spend_baseline(
+                    ledger_row_id=item_id,
+                    description=desc,
+                    spend_amount=Decimal(str(item["total_price"])),
+                    currency=item.get("currency") or "USD",
+                    reporting_year=config.reporting_year,
+                    sector_hint=item.get("eeio_sector"),
+                )
+                db.save_calculation(
+                    run_id=run_id,
+                    ledger_item_id=item_id,
+                    method=CalculationMethod.SPEND_BASED.value,
+                    scope_category=str(spend_res.scope_category),
+                    total_kg_co2e=str(spend_res.total_kg_co2e),
+                    total_t_co2e=str(spend_res.total_metric_ton_co2e),
+                    unit_conversion={
+                        "currency": item.get("currency") or "USD",
+                        "factor_unit": eeio_match.factor.factor_unit,
+                    },
+                    trace=spend_res.trace.model_dump(mode="json"),
+                    provenance={
+                        "eeio_factor_id": eeio_match.factor.factor_id,
+                        "sector": eeio_match.factor.sector_name,
+                        "match_basis": eeio_match.match_basis,
+                        "matched_keyword": eeio_match.matched_keyword,
+                        "source": eeio_match.factor.source,
+                    },
+                )
+                stats["spend_baseline_calculated"] += 1
+                stats["total_spend_kg_co2e"] += spend_res.total_kg_co2e
+                emit(
+                    f"  -> Spend baseline: {spend_res.total_metric_ton_co2e:.4f} tCO2e ({eeio_match.factor.factor_id}, {eeio_match.match_basis})",
+                    pct * 0.95,
+                    "eeio",
+                )
+            except Exception as exc:
+                emit(f"  -> Spend baseline skipped: {exc}", pct * 0.95, "eeio")
+
+        # 2) Linked EPD / PCF / PER lookup from DB
+        linked_id = item.get("linked_document_id")
+        doc_row = db.get_document(linked_id) if linked_id else None
+        if doc_row is None:
+            emit(
+                f"  -> No linked EPD/PCF in DB for {item_id}; using spend-based baseline only.",
+                pct * 0.95,
+                "kie",
+            )
+            continue
+
+        # 3) Skill-guided KIE + Bounded Judging Loop
+        parsed_doc = parsed_document_from_db(doc_row)
+        skill = _resolve_skill(doc_row["category"], config.skill_path)
+        profile = ExtractionProfile(
+            profile_id="v2-supplier-emissions",
+            version="1.0.0",
+            purpose="supplier_specific_scope3_calculation",
+            requested_fields=(
+                "report_title",
+                "product_variants",
+                "declared_units",
+                "lifecycle_values",
+            ),
+            decimal_separator=".",
+            thousands_separator=",",
+        )
+
+        if client_factory is not None:
+            client: StructuredExtractionClient | None = client_factory(doc_row)
+            model_cfg = ModelConfig(
+                provider=config.model_provider,
+                model_id=config.model_id,
+                model_version=config.model_version,
+            )
+        elif config.model_provider == "offline":
+            client = HeuristicOfflineClient(doc_row)
+            model_cfg = ModelConfig(
+                provider="mock",
+                model_id=config.model_id,
+                model_version=config.model_version,
+            )
+        else:
+            api_key = os.getenv(config.api_key_env)
+            model_cfg = ModelConfig(
+                provider=config.model_provider,
+                model_id=config.model_id,
+                model_version=config.model_version,
+                api_key=api_key,  # type: ignore[arg-type]
+                endpoint=config.endpoint,
+            )
+            client = None
+
+        repair_instruction: str | None = None
+        extraction_result: EPDExtractionResult | None = None
+        judge_passed = False
+        prov_complete = False
+        reasons: list[str] = []
+        theta_str = "0.0"
+        triage_state = "NEEDS_REVIEW"
+
+        for attempt in range(1, config.max_repair_attempts + 1):
+            try:
+                extraction_result = extract(
+                    parsed_doc,
+                    profile,
+                    skill,
+                    model_cfg,
+                    client=client,
+                    repair_instruction=repair_instruction,
+                )
+            except Exception as exc:
+                reasons = [f"Extraction attempt {attempt} failed: {exc}"]
+                repair_instruction = f"Fix extraction error: {exc}"
+                continue
+
+            prov_complete, prov_issues = _check_provenance_completeness(extraction_result)
+            context_facts = {
+                "declared_unit": bool(extraction_result.declared_units),
+                "product_variant": bool(extraction_result.product_variants),
+                "method_indicator_boundary": prov_complete,
+                "lifecycle_completeness": prov_complete,
+                "scenario_selection": prov_complete,
+                "factor_data_quality": prov_complete,
+                "hybrid_component_overlap": True,
+                "category_policy": True,
+                "acquisition_year": True,
+                "spend_normalization": True,
+                "dimensional_plausibility": prov_complete,
+                "lineage_resolution": prov_complete,
+                "table_cell_linkage": bool(extraction_result.citations),
+                "distinction": prov_complete,
+            }
+            j_res = judge_extraction(
+                extraction_result.model_dump(mode="json"),
+                context=ValidationContext(
+                    facts=context_facts,
+                    expected_document_sha256=doc_row["sha256"],
+                    required_fields=("report_title", "lifecycle_values"),
+                ),
+            )
+            theta_str = str(j_res.rubric.theta)
+            judge_passed = (
+                prov_complete
+                and j_res.rubric.theta >= config.hitl_threshold
+                and not j_res.abstention_codes
+            )
+            reasons = prov_issues + [
+                f"{c.criterion_id}: {c.critique}" for c in j_res.criteria if c.status != "pass"
+            ]
+            if judge_passed:
+                triage_state = "AUTO_PASSED"
+                break
+            triage_state = "NEEDS_REVIEW"
+            if not j_res.retryable:
+                break
+            repair_instruction = "; ".join(reasons[:3])
+
+        payload_dict = extraction_result.model_dump(mode="json") if extraction_result else {}
+        ext_id = db.save_extraction(
+            run_id=run_id,
+            document_id=doc_row["document_id"],
+            ledger_item_id=item_id,
+            skill_id=skill.skill_id,
+            skill_sha256=skill.sha256,
+            model_id=config.model_id,
+            payload=payload_dict,
+            provenance={
+                "document_filename": doc_row["filename"],
+                "document_sha256": doc_row["sha256"],
+                "skill_id": skill.skill_id,
+                "skill_version": skill.version,
+                "skill_sha256": skill.sha256,
+                "chart_findings": doc_row.get("chart_findings", []),
+            },
+        )
+        db.save_judgement(
+            run_id=run_id,
+            extraction_id=ext_id,
+            passed=judge_passed,
+            triage_state=triage_state,
+            theta=theta_str,
+            provenance_complete=prov_complete,
+            reasons=reasons,
+        )
+
+        # 4) Deterministic Supplier-Specific Calculator (ONLY if provenance passed judge!)
+        if judge_passed and extraction_result is not None:
+            try:
+                sup_res, unit_conv = _build_supplier_calculation(
+                    item=item,
+                    extraction=extraction_result,
+                    reporting_year=config.reporting_year,
+                )
+                db.save_calculation(
+                    run_id=run_id,
+                    ledger_item_id=item_id,
+                    method=CalculationMethod.SUPPLIER_SPECIFIC.value,
+                    scope_category=str(sup_res.scope_category),
+                    total_kg_co2e=str(sup_res.total_kg_co2e),
+                    total_t_co2e=str(sup_res.total_metric_ton_co2e),
+                    unit_conversion=unit_conv,
+                    trace=sup_res.trace.model_dump(mode="json"),
+                    provenance={
+                        "extraction_id": ext_id,
+                        "document_id": doc_row["document_id"],
+                        "document_sha256": doc_row["sha256"],
+                        "skill_id": skill.skill_id,
+                        "citations": [
+                            c.model_dump(mode="json") for c in extraction_result.citations
+                        ],
+                    },
+                )
+                stats["supplier_specific_calculated"] += 1
+                stats["total_supplier_kg_co2e"] += sup_res.total_kg_co2e
+                emit(
+                    f"  -> Judge PASSED (theta={theta_str}) -> Deterministic calc: {sup_res.total_metric_ton_co2e:.4f} tCO2e",
+                    pct * 0.95,
+                    "calc",
+                )
+            except Exception as exc:
+                stats["hitl_flagged"] += 1
+                db.save_judgement(
+                    run_id=run_id,
+                    extraction_id=ext_id,
+                    passed=False,
+                    triage_state="NEEDS_REVIEW",
+                    theta=theta_str,
+                    provenance_complete=False,
+                    reasons=[f"Unit conversion / calculator blocked: {exc}"],
+                )
+                emit(f"  -> Calculator routed to HITL: {exc}", pct * 0.95, "hitl")
+        else:
+            stats["hitl_flagged"] += 1
+            emit(
+                f"  -> Judge flagged for HITL (theta={theta_str}): {reasons[0] if reasons else 'incomplete provenance'}",
+                pct * 0.95,
+                "hitl",
+            )
+
+    summary = {
+        "items_total": stats["items_total"],
+        "spend_baseline_calculated": stats["spend_baseline_calculated"],
+        "supplier_specific_calculated": stats["supplier_specific_calculated"],
+        "hitl_flagged": stats["hitl_flagged"],
+        "total_spend_kg_co2e": str(stats["total_spend_kg_co2e"]),
+        "total_supplier_kg_co2e": str(stats["total_supplier_kg_co2e"]),
+    }
+    db.finish_run(run_id, "completed", summary)
+    emit("Run complete.", 1.0, "done")
+    return {"run_id": run_id, **summary}
+
+
+def apply_hitl_override_and_calculate(
+    db: HarnessDB,
+    *,
+    run_id: str,
+    ledger_item_id: str,
+    extraction_id: str,
+    reviewer: str,
+    action: str,
+    override_value: Decimal | None,
+    override_unit: str | None,
+    rationale: str,
+    reporting_year: int = 2022,
+) -> dict[str, Any]:
+    """Record a human HITL decision and, if approved, execute deterministic calculation."""
+    review_id = db.save_hitl_review(
+        run_id=run_id,
+        ledger_item_id=ledger_item_id,
+        extraction_id=extraction_id,
+        reviewer=reviewer,
+        action=action,
+        override={
+            "value": str(override_value) if override_value is not None else None,
+            "unit": override_unit,
+        },
+        rationale=rationale,
+    )
+    if action != "approve" or override_value is None or not override_unit:
+        return {"review_id": review_id, "calculated": False}
+
+    items = {i["item_id"]: i for i in db.list_ledger_items()}
+    item = items.get(ledger_item_id)
+    if not item or not item.get("quantity") or not item.get("unit"):
+        return {
+            "review_id": review_id,
+            "calculated": False,
+            "error": "Ledger item missing physical quantity/unit",
+        }
+
+    extractions = {e["extraction_id"]: e for e in db.list_run_extractions(run_id)}
+    ext_row = extractions.get(extraction_id)
+    doc_sha = ext_row["provenance"].get("document_sha256", "0" * 64) if ext_row else "0" * 64
+    doc_id = ext_row["document_id"] if ext_row else "hitl-doc"
+
+    qty = Decimal(str(item["quantity"]))
+    purchase_unit_mapped = map_unit(str(item["unit"]))
+    selected = SelectedMetric(
+        value_id=f"hitl-val-{review_id}",
+        source_document_sha256=doc_sha,
+        source_value=override_value,
+        source_unit=override_unit,
+        canonical_unit=override_unit,
+        indicator_raw="GWP-total",
+        indicator_canonical="GWP-total",
+        boundary_raw="cradle_to_gate",
+        boundary_canonical="cradle_to_gate",
+        scenario_id="scen-hitl",
+        product_id=doc_id,
+        product_variant_id="var-hitl",
+        citation_ids=(f"hitl-review:{review_id}",),
+        selection_event_id=review_id,
+    )
+    activity = ActivityInput(
+        ledger_row_id=ledger_item_id,
+        quantity_raw=str(item["quantity"]),
+        quantity=qty,
+        purchase_unit_raw=str(item["unit"]),
+        purchase_unit_canonical=purchase_unit_mapped.canonical,
+        product_variant_id="var-hitl",
+        document_id=doc_id,
+        selected_metric=selected,
+        scope_category=ScopeCategory.CATEGORY_1,
+        scope_category_event_id=f"cat-{ledger_item_id}",
+        calculation_method=CalculationMethod.SUPPLIER_SPECIFIC,
+        calculation_method_event_id=f"method-hitl-{review_id}",
+        reporting_year=reporting_year,
+        method_rationale=f"HITL approved by {reviewer}: {rationale}",
+        method_policy_version="v2-hitl-1.0",
+        factor_id=selected.value_id,
+        factor_boundary_status="cradle_to_gate",
+        factor_source_type="hitl_verified_supplier_document",
+        factor_assurance_status="reviewer_confirmed",
+        included_module_ids=("A1-A3",),
+        inclusion_event_ids=(review_id,),
+        reviewer_decision_event_ids=(review_id,),
+    )
+    res = calculate_line(activity)
+    calc_id = db.save_calculation(
+        run_id=run_id,
+        ledger_item_id=ledger_item_id,
+        method=CalculationMethod.SUPPLIER_SPECIFIC.value,
+        scope_category=str(res.scope_category),
+        total_kg_co2e=str(res.total_kg_co2e),
+        total_t_co2e=str(res.total_metric_ton_co2e),
+        unit_conversion={
+            "purchase_unit": purchase_unit_mapped.canonical,
+            "factor_unit": override_unit,
+        },
+        trace=res.trace.model_dump(mode="json"),
+        provenance={"review_id": review_id, "reviewer": reviewer, "rationale": rationale},
+    )
+    return {
+        "review_id": review_id,
+        "calc_id": calc_id,
+        "calculated": True,
+        "total_t_co2e": str(res.total_metric_ton_co2e),
+    }

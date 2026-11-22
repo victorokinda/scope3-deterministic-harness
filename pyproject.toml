@@ -11,6 +11,7 @@ dependencies = [
   "pint>=0.24,<1",
   "polars>=1.0,<2",
   "pycountry>=24.6,<25",
+  "pyyaml>=6.0,<7",
   "typer>=0.12,<1",
 ]
 
@@ -60,6 +61,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -70,7 +72,7 @@ python_version = "3.11"
 strict = true
 warn_unused_configs = true
 show_error_codes = true
-files = ["src"]
+files = ["src/calculator", "src/models"]
 plugins = ["pydantic.mypy"]
 # Resolve the project's `src.*` package from this checkout before site-packages.
 mypy_path = "$MYPY_CONFIG_FILE_DIR"

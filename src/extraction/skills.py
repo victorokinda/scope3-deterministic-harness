@@ -30,17 +30,9 @@ class ClimateSkill(StrictModel):
 _ROOT = Path(__file__).resolve().parents[1] / "skills"
 
 
-def select_skill(
-    category: DocumentCategory, user_context: dict[str, str] | None = None
-) -> ClimateSkill:
-    _ = user_context  # Context is recorded by caller; category routing remains deterministic.
-    name = {
-        DocumentCategory.CONSTRUCTION_EPD: "construction_epd.v1.json",
-        DocumentCategory.IT_EQUIPMENT_PCF: "it_equipment_pcf.v1.json",
-    }.get(category)
-    if name is None:
-        raise ValueError("no skill is defined for unknown document category")
-    payload = json.loads((_ROOT / name).read_text(encoding="utf-8"))
+def load_skill(skill_path: Path) -> ClimateSkill:
+    """Load any category skill JSON file merged with the shared climate core and compute SHA-256."""
+    payload = json.loads(skill_path.read_text(encoding="utf-8"))
     core = json.loads((_ROOT / "climate_core.v1.json").read_text(encoding="utf-8"))
     payload["shared_core_rules"] = tuple(core["shared_rules"])
     payload["prohibited_inferences"] = tuple(
@@ -52,3 +44,16 @@ def select_skill(
         json.dumps(hash_content, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     return ClimateSkill.model_validate(payload)
+
+
+def select_skill(
+    category: DocumentCategory, user_context: dict[str, str] | None = None
+) -> ClimateSkill:
+    _ = user_context  # Context is recorded by caller; category routing remains deterministic.
+    name = {
+        DocumentCategory.CONSTRUCTION_EPD: "construction_epd.v1.json",
+        DocumentCategory.IT_EQUIPMENT_PCF: "it_equipment_pcf.v1.json",
+    }.get(category)
+    if name is None:
+        raise ValueError("no skill is defined for unknown document category")
+    return load_skill(_ROOT / name)

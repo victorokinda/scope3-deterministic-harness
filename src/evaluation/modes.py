@@ -1,0 +1,330 @@
+"""Optimization (CLI-first skill loop) and Capstone (multi-tier benchmark + report artifacts) modes."""
+
+from __future__ import annotations
+
+import csv
+import json
+import time
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from ..extraction.client import extract
+from ..extraction.profiles import ExtractionProfile
+from ..extraction.skills import load_skill
+from ..models.config import ModelConfig
+from ..pipeline.v2_runner import (
+    HeuristicOfflineClient,
+    RunConfig,
+    _check_provenance_completeness,
+    parsed_document_from_db,
+    run_v2_pipeline,
+)
+from ..store.db import HarnessDB
+from .metrics import field_metrics
+
+
+def _extract_comparable_fields(extraction_dict: dict[str, Any]) -> dict[str, str | None]:
+    claims = extraction_dict.get("lifecycle_values") or []
+    first = claims[0] if claims else {}
+    du = (extraction_dict.get("declared_units") or [{}])[0]
+    return {
+        "gwp_value": str(first.get("value")) if first.get("value") is not None else None,
+        "gwp_unit": first.get("unit_canonical") or first.get("unit_raw"),
+        "module": first.get("module_canonical") or first.get("module_raw"),
+        "indicator": first.get("indicator_canonical") or first.get("indicator_raw"),
+        "declared_unit": du.get("canonical_unit"),
+    }
+
+
+def evaluate_skill_against_ground_truth(
+    db: HarnessDB,
+    *,
+    skill_path: Path,
+    model_provider: str = "offline",
+    model_id: str = "offline-heuristic",
+    model_version: str = "offline-1.0",
+    api_key_env: str = "OPENAI_API_KEY",
+    target_f1: Decimal = Decimal("0.95"),
+) -> dict[str, Any]:
+    """CLI-first Optimization mode: score a skill file against SQLite ground_truth labels."""
+    import os
+
+    skill = load_skill(skill_path)
+    gt_rows = db.list_ground_truth()
+    docs_by_id = {d["document_id"]: d for d in db.list_documents()}
+
+    expected_vals: list[object] = []
+    predicted_vals: list[object] = []
+    per_doc: list[dict[str, Any]] = []
+    prov_passes = 0
+    latencies: list[float] = []
+
+    profile = ExtractionProfile(
+        profile_id="v2-optimize",
+        version="1.0.0",
+        purpose="skill_optimization",
+        requested_fields=("report_title", "product_variants", "declared_units", "lifecycle_values"),
+        decimal_separator=".",
+        thousands_separator=",",
+    )
+
+    for gt in gt_rows:
+        doc = docs_by_id.get(gt["document_id"])
+        if not doc:
+            continue
+        if skill.supported_categories and doc["category"] not in skill.supported_categories:
+            continue
+        parsed = parsed_document_from_db(doc)
+        if model_provider == "offline":
+            client = HeuristicOfflineClient(doc)
+            mcfg = ModelConfig(provider="mock", model_id=model_id, model_version=model_version)
+        else:
+            client = None
+            mcfg = ModelConfig(
+                provider=model_provider,
+                model_id=model_id,
+                model_version=model_version,
+                api_key=os.getenv(api_key_env),  # type: ignore[arg-type]
+            )
+        t0 = time.perf_counter()
+        try:
+            ext = extract(parsed, profile, skill, mcfg, client=client)
+            elapsed = time.perf_counter() - t0
+            latencies.append(elapsed)
+            prov_ok, prov_issues = _check_provenance_completeness(ext)
+            if prov_ok:
+                prov_passes += 1
+            pred_fields = _extract_comparable_fields(ext.model_dump(mode="json"))
+            err = None
+        except Exception as exc:
+            elapsed = time.perf_counter() - t0
+            latencies.append(elapsed)
+            prov_ok, prov_issues = False, [str(exc)]
+            pred_fields = {
+                k: None for k in ("gwp_value", "gwp_unit", "module", "indicator", "declared_unit")
+            }
+            err = str(exc)
+
+        exp_raw = gt["expected"]
+        diffs: dict[str, dict[str, Any]] = {}
+        for field_name in ("gwp_value", "gwp_unit", "module", "indicator", "declared_unit"):
+            if field_name not in exp_raw:
+                continue
+            exp_v = str(exp_raw[field_name]) if exp_raw[field_name] is not None else None
+            pred_v = pred_fields.get(field_name)
+            expected_vals.append(exp_v)
+            predicted_vals.append(pred_v)
+            if exp_v != pred_v:
+                diffs[field_name] = {"expected": exp_v, "predicted": pred_v}
+
+        per_doc.append(
+            {
+                "document_id": doc["document_id"],
+                "filename": doc["filename"],
+                "category": doc["category"],
+                "provenance_complete": prov_ok,
+                "provenance_issues": prov_issues,
+                "latency_s": round(elapsed, 3),
+                "diffs": diffs,
+                "error": err,
+            }
+        )
+
+    fm = field_metrics(expected_vals, predicted_vals) if expected_vals else None
+    f1_val = fm.f1 if fm and fm.f1 is not None else None
+    hit_target = f1_val is not None and f1_val >= target_f1
+
+    return {
+        "skill_id": skill.skill_id,
+        "skill_version": skill.version,
+        "skill_sha256": skill.sha256,
+        "skill_path": str(skill_path),
+        "model_provider": model_provider,
+        "model_id": model_id,
+        "documents_evaluated": len(per_doc),
+        "precision": str(round(fm.precision, 4)) if fm and fm.precision is not None else "NA",
+        "recall": str(round(fm.recall, 4)) if fm and fm.recall is not None else "NA",
+        "f1": str(round(f1_val, 4)) if f1_val is not None else "NA",
+        "target_f1": str(target_f1),
+        "target_met": hit_target,
+        "provenance_pass_rate": f"{prov_passes}/{len(per_doc)}" if per_doc else "NA",
+        "median_latency_s": round(sorted(latencies)[len(latencies) // 2], 3) if latencies else None,
+        "per_document": per_doc,
+    }
+
+
+def run_capstone_benchmark(
+    db: HarnessDB,
+    *,
+    tiers: list[dict[str, str]],
+    output_dir: Path,
+    project_id: str = "default",
+) -> dict[str, Any]:
+    """Run corpus across model tiers, disaggregate by corpus type, and emit Capstone report artifacts."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    gt_rows = db.list_ground_truth()
+    docs_by_id = {d["document_id"]: d for d in db.list_documents()}
+    tier_results: list[dict[str, Any]] = []
+
+    for tier in tiers:
+        tier_name = tier["tier"]
+        provider = tier.get("provider", "offline")
+        model_id = tier.get("model_id", "offline-heuristic")
+        model_version = tier.get("model_version", "1.0")
+        api_key_env = tier.get("api_key_env", "OPENAI_API_KEY")
+
+        pipeline_summary = run_v2_pipeline(
+            db,
+            RunConfig(
+                project_id=project_id,
+                mode="capstone",
+                model_tier=tier_name,
+                model_provider=provider,
+                model_id=model_id,
+                model_version=model_version,
+                api_key_env=api_key_env,
+            ),
+        )
+
+        # Disaggregate by corpus type against ground truth if available
+        by_category: dict[str, dict[str, Any]] = {}
+        for category in ("construction_epd", "it_equipment_pcf"):
+            cat_gt = [
+                g
+                for g in gt_rows
+                if docs_by_id.get(g["document_id"], {}).get("category") == category
+            ]
+            if not cat_gt:
+                by_category[category] = {
+                    "documents": 0,
+                    "precision": "NA",
+                    "recall": "NA",
+                    "f1": "NA",
+                }
+                continue
+            skill_file = Path("src/skills") / f"{category}.v1.json"
+            score = evaluate_skill_against_ground_truth(
+                db,
+                skill_path=skill_file,
+                model_provider=provider,
+                model_id=model_id,
+                model_version=model_version,
+                api_key_env=api_key_env,
+            )
+            by_category[category] = {
+                "documents": score["documents_evaluated"],
+                "precision": score["precision"],
+                "recall": score["recall"],
+                "f1": score["f1"],
+                "provenance_pass_rate": score["provenance_pass_rate"],
+                "median_latency_s": score["median_latency_s"],
+            }
+
+        tier_results.append(
+            {
+                "tier": tier_name,
+                "provider": provider,
+                "model_id": model_id,
+                "pipeline": pipeline_summary,
+                "by_category": by_category,
+            }
+        )
+
+    # Write CSV metrics table
+    csv_path = output_dir / "capstone_metrics.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "tier",
+                "provider",
+                "model_id",
+                "corpus_type",
+                "documents",
+                "precision",
+                "recall",
+                "f1",
+                "provenance_pass_rate",
+                "median_latency_s",
+            ]
+        )
+        for tr in tier_results:
+            for cat, vals in tr["by_category"].items():
+                writer.writerow(
+                    [
+                        tr["tier"],
+                        tr["provider"],
+                        tr["model_id"],
+                        cat,
+                        vals.get("documents", 0),
+                        vals.get("precision", "NA"),
+                        vals.get("recall", "NA"),
+                        vals.get("f1", "NA"),
+                        vals.get("provenance_pass_rate", "NA"),
+                        vals.get("median_latency_s", "NA"),
+                    ]
+                )
+
+    # Write Method / Results / Discussion Markdown snippets
+    method_md = output_dir / "method.md"
+    method_md.write_text(
+        "# Method\n\n"
+        "This study evaluates the **Deterministic Divide** Scope 3 pipeline across "
+        f"{len(docs_by_id)} ingested supplier documents and {len(tiers)} model tier(s). "
+        "Documents are parsed once into a versioned SQLite store (Docling/PyMuPDF with targeted VLM chart fallback). "
+        "Skill-guided KIE extracts schema-constrained variables with source citations without LLM arithmetic. "
+        "A provenance-completeness judge gates handover to deterministic GHG Protocol Python calculators (Decimal + Pint) "
+        "covering both spend-based USEEIO baselines and supplier-specific product calculations.\n",
+        encoding="utf-8",
+    )
+
+    rows_md = [
+        "| Tier | Model | Corpus Type | Docs | Precision | Recall | F1 | Provenance Pass |",
+        "|---|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for tr in tier_results:
+        for cat, vals in tr["by_category"].items():
+            rows_md.append(
+                f"| {tr['tier']} | `{tr['model_id']}` | {cat} | {vals['documents']} | "
+                f"{vals['precision']} | {vals['recall']} | {vals['f1']} | {vals.get('provenance_pass_rate', 'NA')} |"
+            )
+
+    results_md = output_dir / "results.md"
+    results_md.write_text(
+        "# Results\n\n## Disaggregated Extraction Performance by Model Tier & Corpus Type\n\n"
+        + "\n".join(rows_md)
+        + "\n\n## End-to-End Pipeline Summary\n\n"
+        + "\n".join(
+            f"- **{tr['tier']} (`{tr['model_id']}`)**: "
+            f"{tr['pipeline']['supplier_specific_calculated']}/{tr['pipeline']['items_total']} supplier-specific calculated, "
+            f"{tr['pipeline']['hitl_flagged']} routed to HITL, "
+            f"spend baseline = {tr['pipeline']['total_spend_kg_co2e']} kg CO2e, "
+            f"supplier-specific = {tr['pipeline']['total_supplier_kg_co2e']} kg CO2e."
+            for tr in tier_results
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    discussion_md = output_dir / "discussion.md"
+    discussion_md.write_text(
+        "# Discussion\n\n"
+        "- **Deterministic Divide integrity**: All emissions arithmetic and unit conversions execute solely in versioned Python code (`src/calculator/`), preventing in-model calculation drift.\n"
+        "- **Provenance-gated HITL**: Items lacking complete citations, cradle-to-gate boundaries, or compatible unit bridges are automatically escalated for human review instead of silently coerced.\n"
+        "- **Spend-based vs. supplier-specific delta**: Comparing USEEIO spend baselines against supplier-specific EPD/PCF results illustrates materiality differences across construction materials and IT equipment.\n",
+        encoding="utf-8",
+    )
+
+    summary_json = output_dir / "capstone_summary.json"
+    summary_payload = {
+        "tiers": tier_results,
+        "artifacts": {
+            "csv": str(csv_path),
+            "method_md": str(method_md),
+            "results_md": str(results_md),
+            "discussion_md": str(discussion_md),
+        },
+    }
+    summary_json.write_text(json.dumps(summary_payload, indent=2, default=str), encoding="utf-8")
+    return summary_payload
