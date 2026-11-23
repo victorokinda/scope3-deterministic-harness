@@ -236,3 +236,148 @@ def test_values_match_and_cli_pcfbench_commands() -> None:
     assert res.exit_code == 0
     for cmd in ("fetch", "split", "evaluate", "archive-skill", "rollback-skill"):
         assert cmd in res.stdout
+
+
+def test_deterministic_upstream_plus_core_aggregation_and_quarantined_conversion_prop(
+    tmp_path: Path,
+) -> None:
+    from src.evaluation.pcfbench_cv import resolve_kgco2e_per_kg
+    from src.extraction.client import MockExtractionClient, extract
+    from src.extraction.profiles import ExtractionProfile
+    from src.ingestion.parsers import LayoutBlock, ParsedDocument, ParsedPage
+
+    doc_sha = "c" * 64
+    doc = ParsedDocument(
+        document_id="epd-disagg",
+        document_sha256=doc_sha,
+        parser_name="pymupdf",
+        parser_version="1.0",
+        configuration={},
+        pages=(
+            ParsedPage(
+                1,
+                "600",
+                "800",
+                0,
+                (
+                    LayoutBlock(
+                        "p1-b1",
+                        "text",
+                        "Declared unit: 1 kg. Density: 1.10 g/cm3. GWP-fossil Upstream: 2.93 Core: 0.376 kg CO2e.",
+                        1,
+                    ),
+                ),
+            ),
+        ),
+    )
+    payload = {
+        "report_title": "Disaggregated Chemical EPD",
+        "product_variants": [
+            {"variant_id": "v1", "product_name_raw": "Resin", "citation_ids": ["c1"]}
+        ],
+        "declared_units": [
+            {
+                "raw_text": "1 kg",
+                "quantity_raw": "1",
+                "quantity": "1",
+                "canonical_unit": "kg",
+                "unit_mapping_status": "mapped",
+                "functional_or_declared": "declared",
+                "epistemic_status": "reported",
+                "citation_ids": ["c1"],
+            }
+        ],
+        # Simulate unauthorized in-model density conversion (1.10 g/cm3 -> 1100 kg/m3)
+        "conversion_properties": [
+            {
+                "property_id": "p1",
+                "property_name_raw": "Density",
+                "property_name_canonical": "density",
+                "value_raw": "1.10",
+                "value": "1100",
+                "unit_raw": "g/cm3",
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+                "citation_ids": ["c1"],
+            }
+        ],
+        "lifecycle_values": [
+            {
+                "value_id": "val-up",
+                "indicator_raw": "GWP-fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Upstream",
+                "module_canonical": "A1",
+                "value_raw": "2.93",
+                "value": "2.93",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "product_variant_id": "v1",
+                "scenario_id": "s1",
+                "citation_ids": ["c1"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+            {
+                "value_id": "val-core",
+                "indicator_raw": "GWP-fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Core",
+                "module_canonical": "A3",
+                "value_raw": "0.376",
+                "value": "0.376",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "product_variant_id": "v1",
+                "scenario_id": "s1",
+                "citation_ids": ["c1"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+        ],
+        "citations": [
+            {
+                "citation_id": "c1",
+                "document_id": "epd-disagg",
+                "document_sha256": doc_sha,
+                "source_artifact_id": "art-1",
+                "page_number": 1,
+                "element_id": "p1-b1",
+                "text_excerpt": "Declared unit: 1 kg. Density: 1.10 g/cm3. GWP-fossil Upstream: 2.93 Core: 0.376 kg CO2e.",
+            }
+        ],
+    }
+    from src.models.config import ModelConfig
+
+    skill = select_skill_by_id("chemical")
+    profile = ExtractionProfile(
+        profile_id="p",
+        version="1.0.0",
+        purpose="test",
+        requested_fields=(
+            "report_title",
+            "product_variants",
+            "declared_units",
+            "conversion_properties",
+            "lifecycle_values",
+        ),
+        decimal_separator=".",
+        thousands_separator=",",
+    )
+    ext = extract(
+        doc,
+        profile,
+        skill,
+        ModelConfig(provider="mock", model_id="m", model_version="1"),
+        client=MockExtractionClient(payload),
+    )
+    # Bad conversion_property was quarantined rather than trusted or crashing the GWP claim
+    assert len(ext.conversion_properties) == 0
+    assert any(u.code == "CONVERSION_PROPERTY_QUARANTINED" for u in ext.uncertainties)
+
+    # Deterministic aggregator sums Upstream (2.93) + Core (0.376) = 3.306 kg CO2e/kg!
+    val, tag, conv_used, err = resolve_kgco2e_per_kg(ext, prefer_indicator="GWP-fossil")
+    assert err is None
+    assert conv_used is True
+    assert val == Decimal("3.306")
+    assert "A1+A3" in (tag or "")

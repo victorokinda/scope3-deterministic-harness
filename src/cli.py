@@ -384,6 +384,9 @@ def pcfbench_evaluate_cmd(
         int | None,
         typer.Option("--limit", help="Optional max EPDs to evaluate (for small batch tests)."),
     ] = None,
+    workers: Annotated[
+        int, typer.Option("--workers", help="Concurrent extraction workers (e.g. 4).")
+    ] = 4,
     provider: Annotated[
         str | None, typer.Option("--provider", help="Override .env provider.")
     ] = None,
@@ -414,6 +417,7 @@ def pcfbench_evaluate_cmd(
             split=split,
             fold=fold,
             limit=limit,
+            workers=workers,
             confirm_locked_test=confirm_locked_test,
             model_provider=provider,
             model_id=model_id,

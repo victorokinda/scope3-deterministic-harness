@@ -142,6 +142,42 @@ def extract(
         else:
             norm_citations.append(cit)
     selected["citations"] = norm_citations
+    # Quarantine any conversion_properties where the LLM performed unauthorized unit conversion
+    # (e.g. raw='1.10' g/cm3 converted to value=1100 kg/m3) into uncertainties rather than
+    # silently trusting it or discarding valid grounded lifecycle_values.
+    from .grounding import _reconcile_raw_decimal
+
+    clean_props = []
+    extra_uncertainties = list(selected.get("uncertainties", []))
+    for prop in selected.get("conversion_properties", []):
+        if isinstance(prop, dict) and prop.get("value") is not None and prop.get("value_raw"):
+            try:
+                reconciled = _reconcile_raw_decimal(
+                    str(prop["value_raw"]),
+                    Decimal(str(prop["value"])),
+                    decimal_separator=profile.decimal_separator,
+                    thousands_separator=profile.thousands_separator,
+                )
+                if reconciled != Decimal(str(prop["value"])):
+                    extra_uncertainties.append(
+                        {
+                            "code": "CONVERSION_PROPERTY_QUARANTINED",
+                            "severity": "medium",
+                            "message": (
+                                f"Quarantined conversion property {prop.get('property_id')}: "
+                                f"raw={prop.get('value_raw')!r} did not reconcile with value={prop.get('value')}"
+                            ),
+                            "affected_field_paths": ["/conversion_properties"],
+                            "citation_ids": prop.get("citation_ids", []),
+                        }
+                    )
+                    continue
+            except Exception:
+                continue
+        clean_props.append(prop)
+    selected["conversion_properties"] = clean_props
+    selected["uncertainties"] = extra_uncertainties
+
     result = EPDExtractionResult.model_validate(
         {
             "extraction_id": str(
