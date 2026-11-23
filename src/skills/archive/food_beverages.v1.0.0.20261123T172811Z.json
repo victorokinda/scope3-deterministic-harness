@@ -1,0 +1,36 @@
+{
+  "skill_id": "food_beverages",
+  "version": "1.0.0",
+  "supported_categories": ["construction_epd", "food_beverages"],
+  "supported_methods": ["ISO 14025", "PCR Food & Beverages", "EN 15804"],
+  "standard_versions": ["ISO 14025 as reported", "Environdec PCR as reported"],
+  "terminology_rules": [
+    "retain functional or declared unit verbatim (1 kg edible product, 1 L, 1 pack)",
+    "distinguish packaged product weight vs net food weight",
+    "capture upstream agriculture + processing + packaging stages as reported"
+  ],
+  "indicator_rules": [
+    "extract GWP-total (or Climate Change Total) for cradle-to-gate / core+upstream stages",
+    "keep biogenic carbon removals/emissions distinct from GWP-total",
+    "preserve explicit MND/INA entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "match exact SKU, flavor, fat content, or packaging size requested",
+    "keep cradle-to-gate separate from retail/use/end-of-life totals"
+  ],
+  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "BOUNDARY_UNCLEAR", "UNIT_UNPARSEABLE"],
+  "examples": [
+    "fresh produce EPD declaring 1 kg unpackaged or 1 kg packaged must retain exact declared unit and boundary"
+  ],
+  "prohibited_inferences": ["sum upstream and core modules in-model", "convert liters to kg without density evidence"],
+  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
+  "regression_fixture_ids": ["clean-a1-a3"]
+}

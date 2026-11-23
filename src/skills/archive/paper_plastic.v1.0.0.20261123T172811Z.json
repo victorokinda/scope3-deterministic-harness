@@ -1,0 +1,34 @@
+{
+  "skill_id": "paper_plastic",
+  "version": "1.0.0",
+  "supported_categories": ["construction_epd", "paper_plastic"],
+  "supported_methods": ["EN 15804", "ISO 14025"],
+  "standard_versions": ["EN 15804+A1", "EN 15804+A2", "ISO 14025 as reported"],
+  "terminology_rules": [
+    "retain declared unit verbatim (1 kg, 1 tonne, 1 m2, 1000 units)",
+    "extract grammage (g/m2 or kg/m2) or unit weight whenever declared unit is area or piece"
+  ],
+  "indicator_rules": [
+    "distinguish GWP-total vs GWP-fossil vs GWP-biogenic (critical for paper/board with biogenic storage)",
+    "preserve explicit MND/INA entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "match exact resin grade, recycled content, or board grammage requested",
+    "keep A1-A3 cradle-to-gate distinct from end-of-life"
+  ],
+  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "UNIT_UNPARSEABLE"],
+  "examples": [
+    "PET resin pellets declared per 1 kg or 1 tonne must keep exact raw unit and numeric spelling"
+  ],
+  "prohibited_inferences": ["sum modules in-model", "apply grammage conversion in-model", "drop negative biogenic signs"],
+  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
+  "regression_fixture_ids": ["clean-a1-a3", "density-grammage-bridge"]
+}

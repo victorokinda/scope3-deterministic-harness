@@ -209,21 +209,23 @@ def test_skill_archiving_version_bump_and_rollback(tmp_path: Path) -> None:
     shutil.copytree(Path("src/skills"), skills_copy)
 
     orig = select_skill_by_id("food_beverages", skills_dir=skills_copy)
-    assert orig.version == "1.0.0"
+    prior_archives = len(list_archived_skills("food_beverages", skills_dir=skills_copy))
+    major, minor, patch = (int(p) for p in orig.version.split("."))
+    expected_next = f"{major}.{minor}.{patch + 1}"
 
     raw = json.loads((skills_copy / "food_beverages.v1.json").read_text(encoding="utf-8"))
     raw["terminology_rules"].append("check table footnotes for packaging weight")
     _, archived = archive_and_update_skill("food_beverages", raw, skills_dir=skills_copy)
     assert archived.is_file()
-    assert len(list_archived_skills("food_beverages", skills_dir=skills_copy)) == 1
+    assert len(list_archived_skills("food_beverages", skills_dir=skills_copy)) == prior_archives + 1
 
     bumped = select_skill_by_id("food_beverages", skills_dir=skills_copy)
-    assert bumped.version == "1.0.1"
+    assert bumped.version == expected_next
     assert bumped.sha256 != orig.sha256
 
     rollback_skill("food_beverages", skills_dir=skills_copy)
     restored = select_skill_by_id("food_beverages", skills_dir=skills_copy)
-    assert restored.version == "1.0.0"
+    assert restored.version == orig.version
     assert restored.sha256 == orig.sha256
 
 

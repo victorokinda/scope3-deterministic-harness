@@ -1,0 +1,35 @@
+{
+  "skill_id": "general_epd",
+  "version": "1.0.0",
+  "supported_categories": ["construction_epd", "general_epd"],
+  "supported_methods": ["EN 15804", "ISO 14025"],
+  "standard_versions": ["EN 15804+A1", "EN 15804+A2", "ISO 14025 as reported"],
+  "terminology_rules": [
+    "retain declared/functional unit verbatim",
+    "capture product mass, density, or grammage whenever declared unit differs from kg"
+  ],
+  "indicator_rules": [
+    "prefer GWP-total for A1-A3 cradle-to-gate",
+    "distinguish GWP-total, GWP-fossil, GWP-biogenic, GWP-luluc",
+    "preserve explicit MND/INA entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "select exact product variant matching requested product_name and description",
+    "keep scenarios and lifecycle stages separate"
+  ],
+  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "UNIT_UNPARSEABLE", "TABLE_CELL_LINK_UNCERTAIN"],
+  "examples": [
+    "multi-component equipment or vehicle glazing EPD must extract declared unit and unit-mass bridge when present"
+  ],
+  "prohibited_inferences": ["sum lifecycle modules in-model", "convert units in-model", "substitute GWP sub-indicators"],
+  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
+  "regression_fixture_ids": ["clean-a1-a3"]
+}

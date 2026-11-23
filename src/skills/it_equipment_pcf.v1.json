@@ -1,16 +1,65 @@
 {
+  "supported_categories": [
+    "it_equipment_pcf"
+  ],
+  "supported_methods": [
+    "ISO 14067",
+    "PACT v3",
+    "PEP ecopassport",
+    "manufacturer PCF/PER methods as reported"
+  ],
+  "standard_versions": [
+    "ISO 14067:2018 as reported",
+    "PACT v3 as reported",
+    "PEP PCR ed. 4 as reported",
+    "as reported"
+  ],
+  "terminology_rules": [
+    "retain method, standard/PCR edition, boundary (full vs partial PCF), and biogenic CO2 uptake treatment (PACT v3 incl. vs excl. uptake) verbatim",
+    "capture exact model, configuration, and functional unit verbatim; preserve quality gaps",
+    "preserve raw numeric strings verbatim and ensure value_raw appears verbatim in text_excerpt"
+  ],
+  "indicator_rules": [
+    "map PCF only to the exact supplier field whose definition matches the reporting purpose; retain unmapped claims verbatim",
+    "for PEP ecopassport / electronics profiles, keep manufacturing stage strictly separate from use-phase electricity and life-cycle total"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "lifecycle_values",
+    "reported_metadata"
+  ],
+  "variant_scenario_rules": [
+    "no implicit headline selection",
+    "keep configurations, manufacturing vs use-phase stages, and scenarios separate"
+  ],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "AMBIGUOUS_SCENARIO",
+    "BOUNDARY_UNCLEAR",
+    "PCF_METHOD_UNMAPPED"
+  ],
+  "examples": [
+    "non-cradle-to-gate totals including use-phase electricity are not calculation-ready for Cat1/2 absent separable manufacturing-stage evidence"
+  ],
+  "prohibited_inferences": [
+    "equate PCF with EPD",
+    "infer assurance or data shares",
+    "invent lifecycle modules",
+    "treat a life-cycle total with use-phase electricity as a manufacturing-only factor"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "multi-product-pcf-scenario-ambiguity",
+    "malformed-ambiguous-hitl"
+  ],
   "skill_id": "it_equipment_pcf",
-  "version": "1.0.0",
-  "supported_categories": ["it_equipment_pcf"],
-  "supported_methods": ["manufacturer PCF/PER methods as reported"],
-  "standard_versions": ["as reported"],
-  "terminology_rules": ["retain method and boundary verbatim", "capture model and configuration", "preserve quality gaps"],
-  "indicator_rules": ["map PCF only with supporting evidence", "retain unmapped claims"],
-  "field_selection": ["report_title", "manufacturer", "product_variants", "lifecycle_values", "reported_metadata"],
-  "variant_scenario_rules": ["no implicit headline selection", "keep configurations and scenarios separate"],
-  "abstentions": ["AMBIGUOUS_VARIANT", "AMBIGUOUS_SCENARIO", "BOUNDARY_UNCLEAR", "PCF_METHOD_UNMAPPED"],
-  "examples": ["non-cradle-to-gate totals are not calculation-ready for Cat1/2 absent separable upstream evidence"],
-  "prohibited_inferences": ["equate PCF with EPD", "infer assurance or data shares", "invent lifecycle modules"],
-  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
-  "regression_fixture_ids": ["multi-product-pcf-scenario-ambiguity", "malformed-ambiguous-hitl"]
+  "version": "1.0.1"
 }
