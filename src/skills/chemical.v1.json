@@ -1,18 +1,28 @@
 {
   "skill_id": "chemical",
-  "version": "1.0.0",
-  "supported_categories": ["construction_epd", "chemical"],
-  "supported_methods": ["EN 15804", "ISO 14025"],
-  "standard_versions": ["EN 15804+A1", "EN 15804+A2", "ISO 14025 as reported"],
+  "version": "1.0.1",
+  "supported_categories": [
+    "construction_epd",
+    "chemical"
+  ],
+  "supported_methods": [
+    "EN 15804",
+    "ISO 14025"
+  ],
+  "standard_versions": [
+    "EN 15804+A1",
+    "EN 15804+A2",
+    "ISO 14025 as reported"
+  ],
   "terminology_rules": [
     "retain declared unit verbatim (1 kg, 1 metric tonne, 1 L, 100% active substance)",
     "capture density or concentration factor if reported for unit conversion",
     "preserve scientific notation verbatim (e.g. 1.75E+00) without rounding"
   ],
   "indicator_rules": [
-    "prefer GWP-total over GWP-fossil/biogenic/luluc for A1-A3",
-    "do not confuse GWP-GHG with GWP-total unless explicitly equated in source",
-    "preserve explicit MND/INA entries without zero-coercion"
+    "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
+    "extract both GWP-fossil and GWP-total rows separately for every cradle-to-gate stage (Upstream/A1, A2, Core/A3)",
+    "preserve explicit MND/INA/MNR entries without zero-coercion"
   ],
   "field_selection": [
     "report_title",
@@ -26,11 +36,27 @@
     "match exact chemical formulation, purity, or plant location requested",
     "keep A1-A3 separate from C1-C4 and D"
   ],
-  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "UNIT_UNPARSEABLE"],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "INDICATOR_UNCLEAR",
+    "UNIT_UNPARSEABLE"
+  ],
   "examples": [
     "polymer resin or coating declared per 1 metric tonne must retain kg CO2e/metric_ton for deterministic conversion"
   ],
-  "prohibited_inferences": ["sum modules in-model", "scale per-tonne to per-kg in-model", "infer density"],
-  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
-  "regression_fixture_ids": ["clean-a1-a3"]
+  "prohibited_inferences": [
+    "sum modules in-model",
+    "scale per-tonne to per-kg in-model",
+    "infer density"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "clean-a1-a3"
+  ]
 }
