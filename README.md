@@ -152,28 +152,21 @@ Walk through the six tabs in order:
 | **`optimization`** | CLI-first skill evaluation loop against SQLite `ground_truth` | Orchestrated by an AI agent comparing and refining `src/skills/*.json` until hitting the configured `--target-f1`. |
 | **`capstone`** | End-to-end evaluation across model tiers & corpus types | Runs the corpus through `frontier`, `mid`, and `budget` models and exports Method, Results, and Discussion artifacts for the capstone report. |
 
-### Model & provider configuration
+### Model & provider configuration (`.env`)
 
-The KIE extraction client (`src/extraction/client.py`) and chart VLM reader (`src/ingestion/pipeline.py`) enforce pinned, reproducible inference settings:
+Model provider credentials, gateway base URL, and purpose/tier model IDs are auto-loaded from your local `.env` file (copied from [`.env.example`](.env.example), standardized in `UPPER_SNAKE_CASE`):
 
-- **Supported providers**: `offline` (local deterministic heuristic, zero network calls), `openai`, `openai-compatible` (custom base URL), and `local` (e.g., Ollama / vLLM / LM Studio OpenAI-compatible server).
-- **Pinned model identity**: `--model` and `--model-version` must be explicit; `"latest"` is rejected by `ModelConfig`.
-- **Temperature**: Fixed at `0` for deterministic extraction (`SPEC_02`).
-- **Credentials**: API keys are **never stored** in SQLite, `ui_config.yaml`, or exports. Configure only the environment variable name (`--api-key-env`, default `OPENAI_API_KEY`) and export the secret in your shell or local `.env` file:
+- **Single OpenAI-compatible gateway**: Set `OPENAI_BASE_URL` + `OPENAI_API_KEY` (or `SCOPE3_MODEL_API_KEY`) to route through OpenAI, LiteLLM, OpenRouter, Ollama, or any OpenAI-compatible server. Optional per-tier overrides (`FRONTIER_BASE_URL`, `FRONTIER_API_KEY`, etc.) are also supported.
+- **4 Model ID roles**:
+  - `SCOPE3_MODEL_ID` → used for **Default**, **Optimization / PCFBench CV**, and **Chart Vision** runs.
+  - `FRONTIER_MODEL_ID`, `MIDTIER_MODEL_ID`, `BUDGETTIER_MODEL_ID` → used for the 3 **Capstone** tiers.
+- **Pinned version**: `model_version` defaults to `model_id` when `SCOPE3_MODEL_VERSION` is omitted (`"latest"` is still rejected). Temperature is fixed at `0`.
+- **Overrides & verification**: CLI flags (`--provider`, `--model`, `--endpoint`) and Tab 1 fields override `.env` for one-off runs. API keys are never persisted to SQLite or exports. Verify your `.env` setup anytime with:
 
 ```bash
-# Direct provider key (default env var used by CLI & UI Tab 1)
-export OPENAI_API_KEY="sk-..."
-
-# Optional SCOPE3_-prefixed environment settings (loaded by src/config.py / .env)
-export SCOPE3_MODEL_PROVIDER="openai"
-export SCOPE3_MODEL_ID="gpt-4o"
-export SCOPE3_MODEL_VERSION="2024-08-06"
-export SCOPE3_MODEL_API_KEY="sk-..."
-export SCOPE3_HITL_THRESHOLD="0.90"
+uv run scope3-harness env-check
+uv run scope3-harness env-check --ping
 ```
-
-For local or OpenAI-compatible endpoints (e.g., Ollama, vLLM, OpenRouter), set `--provider local` or `--provider openai-compatible` and configure the endpoint URL in your `RunConfig` / `ModelConfig`.
 
 ### UI configuration (`src/ui/ui_config.yaml`)
 

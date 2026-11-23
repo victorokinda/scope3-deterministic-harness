@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import random
 from collections import defaultdict
 from collections.abc import Callable
@@ -20,7 +19,6 @@ from ..extraction.profiles import ExtractionProfile
 from ..extraction.skills import select_skill_by_id
 from ..ingestion.parsers import PyMuPDFParser
 from ..models.calculation import ActivityInput, SelectedMetric
-from ..models.config import ModelConfig
 from ..models.enums import CalculationMethod, ScopeCategory
 from ..models.extraction import EPDExtractionResult
 from ..pipeline.v2_runner import HeuristicOfflineClient
@@ -242,14 +240,18 @@ def evaluate_pcfbench_split(
     split: str = "cv",
     fold: int | None = None,
     confirm_locked_test: bool = False,
-    model_provider: str = "offline",
-    model_id: str = "offline-heuristic",
-    model_version: str = "1.0",
-    api_key_env: str = "OPENAI_API_KEY",
+    model_provider: str | None = None,
+    model_id: str | None = None,
+    model_version: str | None = None,
+    endpoint: str | None = None,
+    api_key_env: str | None = None,
+    env_file: Path | str = ".env",
     skills_dir: Path | None = None,
     client_factory: Callable[[dict[str, Any]], StructuredExtractionClient] | None = None,
 ) -> dict[str, Any]:
     """Evaluate KIE skills across 5-fold CV (or locked test when explicitly confirmed)."""
+    from ..config import resolve_model_for_role
+
     if split not in {"cv", "test"}:
         raise ValueError("split must be 'cv' or 'test'")
     if split == "test" and not confirm_locked_test:
@@ -257,6 +259,16 @@ def evaluate_pcfbench_split(
             "Refusing to evaluate the 40 locked test EPDs without explicit confirm_locked_test=True "
             "(--confirm-locked-test). Use --split cv for optimization."
         )
+
+    resolved = resolve_model_for_role(
+        "optimize",
+        provider=model_provider,
+        model_id=model_id,
+        model_version=model_version,
+        endpoint=endpoint,
+        api_key_env=api_key_env,
+        env_file=env_file,
+    )
 
     root = Path(pcfbench_dir).expanduser().resolve()
     manifest = load_fetch_manifest(root)
@@ -343,20 +355,13 @@ def evaluate_pcfbench_split(
             }
             if client_factory is not None:
                 client: StructuredExtractionClient | None = client_factory(safe_case)
-                mcfg = ModelConfig(
-                    provider=model_provider, model_id=model_id, model_version=model_version
-                )
-            elif model_provider == "offline":
+                mcfg = resolved.to_model_config()
+            elif resolved.provider == "offline":
                 client = HeuristicOfflineClient(doc_row_like)
-                mcfg = ModelConfig(provider="mock", model_id=model_id, model_version=model_version)
+                mcfg = resolved.to_model_config()
             else:
                 client = None
-                mcfg = ModelConfig(
-                    provider=model_provider,
-                    model_id=model_id,
-                    model_version=model_version,
-                    api_key=os.getenv(api_key_env),  # type: ignore[arg-type]
-                )
+                mcfg = resolved.to_model_config()
 
             # Pass product_name & target unit via repair_instruction context (never expected_output!)
             target_context = (
@@ -428,9 +433,9 @@ def evaluate_pcfbench_split(
     result = {
         "run_id": run_id,
         "split": split,
-        "model_provider": model_provider,
-        "model_id": model_id,
-        "model_version": model_version,
+        "model_provider": resolved.provider,
+        "model_id": resolved.model_id,
+        "model_version": resolved.model_version,
         "evaluated_at": datetime.now(UTC).isoformat(),
         "total_evaluated": total_eval,
         "total_passed": total_pass,

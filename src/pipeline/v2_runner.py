@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,7 +24,6 @@ from ..ingestion.parsers import (
     TableCell,
 )
 from ..models.calculation import ActivityInput, SelectedMetric
-from ..models.config import ModelConfig
 from ..models.enums import CalculationMethod, DocumentCategory, EpistemicStatus, ScopeCategory
 from ..models.extraction import EPDExtractionResult
 from ..store.db import HarnessDB
@@ -45,11 +43,12 @@ class RunConfig:
     project_id: str = "default"
     mode: str = "default"
     model_tier: str = "default"
-    model_provider: str = "offline"
-    model_id: str = "offline-heuristic"
-    model_version: str = "offline-1.0"
-    api_key_env: str = "OPENAI_API_KEY"
+    model_provider: str | None = None
+    model_id: str | None = None
+    model_version: str | None = None
+    api_key_env: str | None = None
     endpoint: str | None = None
+    env_file: Path | str = ".env"
     skill_path: Path | None = None
     hitl_threshold: Decimal = Decimal("0.90")
     max_repair_attempts: int = 3
@@ -369,13 +368,25 @@ def run_v2_pipeline(
     on_event: EventCallback | None = None,
 ) -> dict[str, Any]:
     """Run the full v2 pipeline item-by-item and persist all provenance/results to SQLite."""
+    from ..config import resolve_model_for_role
+
+    role = config.model_tier if config.model_tier in {"frontier", "mid", "budget"} else "default"
+    resolved_model = resolve_model_for_role(
+        role,
+        provider=config.model_provider,
+        model_id=config.model_id,
+        model_version=config.model_version,
+        endpoint=config.endpoint,
+        api_key_env=config.api_key_env,
+        env_file=config.env_file,
+    )
     items = db.list_ledger_items(config.project_id)
     run_id = db.create_run(
         project_id=config.project_id,
         mode=config.mode,
         model_tier=config.model_tier,
-        model_provider=config.model_provider,
-        model_id=config.model_id,
+        model_provider=resolved_model.provider,
+        model_id=resolved_model.model_id,
     )
 
     def emit(msg: str, progress: float, stage: str = "pipeline") -> None:
@@ -471,27 +482,12 @@ def run_v2_pipeline(
 
         if client_factory is not None:
             client: StructuredExtractionClient | None = client_factory(doc_row)
-            model_cfg = ModelConfig(
-                provider=config.model_provider,
-                model_id=config.model_id,
-                model_version=config.model_version,
-            )
-        elif config.model_provider == "offline":
+            model_cfg = resolved_model.to_model_config()
+        elif resolved_model.provider == "offline":
             client = HeuristicOfflineClient(doc_row)
-            model_cfg = ModelConfig(
-                provider="mock",
-                model_id=config.model_id,
-                model_version=config.model_version,
-            )
+            model_cfg = resolved_model.to_model_config()
         else:
-            api_key = os.getenv(config.api_key_env)
-            model_cfg = ModelConfig(
-                provider=config.model_provider,
-                model_id=config.model_id,
-                model_version=config.model_version,
-                api_key=api_key,  # type: ignore[arg-type]
-                endpoint=config.endpoint,
-            )
+            model_cfg = resolved_model.to_model_config()
             client = None
 
         repair_instruction: str | None = None
@@ -566,7 +562,7 @@ def run_v2_pipeline(
             ledger_item_id=item_id,
             skill_id=skill.skill_id,
             skill_sha256=skill.sha256,
-            model_id=config.model_id,
+            model_id=resolved_model.model_id,
             payload=payload_dict,
             provenance={
                 "document_filename": doc_row["filename"],

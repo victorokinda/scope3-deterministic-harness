@@ -6,6 +6,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from src.config import resolve_model_for_role
 from src.store.db import HarnessDB
 from src.ui.config import load_ui_config
 from src.ui.tabs import (
@@ -21,15 +22,17 @@ from src.ui.tabs import (
 def _init_session(cfg: dict) -> None:
     app_cfg = cfg["app"]
     defaults = cfg["defaults"]
+    env_profile = resolve_model_for_role("default")
     st.session_state.setdefault("db_path", str(Path(app_cfg["default_db_path"]).expanduser()))
     st.session_state.setdefault("project_id", app_cfg["default_project_id"])
     st.session_state.setdefault("project_name", app_cfg["default_project_name"])
     st.session_state.setdefault("run_mode", "default")
     st.session_state.setdefault("parser_choice", defaults["parser"])
     st.session_state.setdefault("enable_chart_vlm", bool(defaults["enable_chart_vlm"]))
-    st.session_state.setdefault("model_provider", defaults["default_provider"])
-    st.session_state.setdefault("model_id", defaults["default_model_id"])
-    st.session_state.setdefault("model_version", defaults["default_model_version"])
+    st.session_state.setdefault("model_provider", env_profile.provider)
+    st.session_state.setdefault("model_id", env_profile.model_id)
+    st.session_state.setdefault("model_version", env_profile.model_version)
+    st.session_state.setdefault("model_endpoint", env_profile.endpoint or "")
     st.session_state.setdefault("api_key_env", defaults["default_api_key_env"])
     st.session_state.setdefault("target_f1", float(defaults["target_f1"]))
     st.session_state.setdefault("hitl_threshold", float(defaults["hitl_threshold"]))

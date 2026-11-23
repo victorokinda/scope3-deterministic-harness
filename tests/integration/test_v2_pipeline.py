@@ -70,7 +70,7 @@ def test_sqlite_document_caching_and_full_v2_pipeline(tmp_path: Path) -> None:
     events: list[str] = []
     summary = run_v2_pipeline(
         db,
-        RunConfig(project_id="default", mode="default"),
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
         on_event=lambda msg, _pct, _stage: events.append(msg),
     )
     assert summary["items_total"] == 2
@@ -111,6 +111,7 @@ def test_sqlite_document_caching_and_full_v2_pipeline(tmp_path: Path) -> None:
     opt = evaluate_skill_against_ground_truth(
         db,
         skill_path=Path("src/skills/construction_epd.v1.json"),
+        model_provider="offline",
         target_f1=Decimal("0.95"),
     )
     assert opt["target_met"] is True

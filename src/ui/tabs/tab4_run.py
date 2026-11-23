@@ -56,8 +56,12 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                 log_box.code("\n".join(log_lines[-40:]), language="text")
 
             if st.session_state["run_mode"] == "capstone":
+                from src.config import resolve_capstone_tiers
+
                 on_event("Running Capstone multi-tier benchmark...", 0.1, "capstone")
-                tiers = cfg["defaults"]["capstone_tiers"]
+                tiers = resolve_capstone_tiers(
+                    offline=(st.session_state["model_provider"] == "offline")
+                )
                 out_dir = Path("data/capstone_exports")
                 cap_res = run_capstone_benchmark(
                     db, tiers=tiers, output_dir=out_dir, project_id=project_id
@@ -74,8 +78,9 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                         mode=st.session_state["run_mode"],
                         model_provider=st.session_state["model_provider"],
                         model_id=st.session_state["model_id"],
-                        model_version=st.session_state["model_version"],
-                        api_key_env=st.session_state["api_key_env"],
+                        model_version=st.session_state["model_version"] or None,
+                        endpoint=st.session_state.get("model_endpoint") or None,
+                        api_key_env=st.session_state["api_key_env"] or None,
                         hitl_threshold=Decimal(str(st.session_state["hitl_threshold"])),
                         reporting_year=int(st.session_state["reporting_year"]),
                     ),

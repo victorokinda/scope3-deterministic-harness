@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -38,11 +37,22 @@ class OpenAIVisionChartReader:
     """Multimodal VLM reader triggered ONLY on PDF pages with detected charts/figures."""
 
     def __init__(
-        self, model: str = "gpt-4o", api_key: str | None = None, base_url: str | None = None
+        self,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        env_file: Path | str = ".env",
     ) -> None:
-        self.model = model
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY") or os.getenv("SCOPE3_MODEL_API_KEY")
-        self.base_url = base_url
+        from ..config import resolve_model_for_role
+
+        profile = resolve_model_for_role(
+            "vision", model_id=model, endpoint=base_url, env_file=env_file
+        )
+        self.model = model or profile.model_id
+        self.api_key = api_key or (
+            profile.api_key.get_secret_value() if profile.api_key is not None else None
+        )
+        self.base_url = base_url if base_url is not None else profile.endpoint
 
     def read_chart_page(
         self, *, page_number: int, png_bytes: bytes, page_text: str

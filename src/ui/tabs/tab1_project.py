@@ -6,6 +6,7 @@ from typing import Any
 
 import streamlit as st
 
+from src.config import env_status_summary, resolve_model_for_role, test_provider_connection
 from src.store.db import HarnessDB
 
 
@@ -31,6 +32,42 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
     if selected_mode:
         st.session_state["run_mode"] = selected_mode
     st.info(mode_descs[st.session_state["run_mode"]], icon=":material/info:")
+
+    env_info = env_status_summary()
+    with st.container(border=True):
+        h_left, h_right = st.columns([3, 1], vertical_alignment="center")
+        with h_left:
+            st.markdown("**Active `.env` provider & tier defaults** *(secrets are masked)*")
+            st.caption(
+                f"Gateway: `{env_info['base_url']}` | "
+                f"API key: **{'Configured' if env_info['api_key_configured'] else 'Missing'}** | "
+                f"Default/Optimize/Vision: `{env_info['default_model_id']}`"
+            )
+            st.caption(
+                f"Capstone tiers — Frontier: `{env_info['frontier_model_id']}` | "
+                f"Midtier: `{env_info['midtier_model_id']}` | "
+                f"Budgettier: `{env_info['budgettier_model_id']}`"
+            )
+        with h_right:
+            if st.button(
+                "Test connection",
+                icon=":material/wifi_tethering:",
+                width="stretch",
+                key="cfg_test_conn_btn",
+            ):
+                active_prof = resolve_model_for_role(
+                    "default",
+                    provider=st.session_state["model_provider"],
+                    model_id=st.session_state["model_id"],
+                    model_version=st.session_state["model_version"] or None,
+                    endpoint=st.session_state.get("model_endpoint") or None,
+                    api_key_env=st.session_state["api_key_env"] or None,
+                )
+                ok, msg = test_provider_connection(active_prof)
+                if ok:
+                    st.success(msg, icon=":material/check_circle:")
+                else:
+                    st.error(msg, icon=":material/error:")
 
     with st.form("project_config_form"):
         col1, col2 = st.columns(2)
@@ -58,24 +95,35 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
             )
         with col2:
             provider_options = defaults["provider_options"]
+            current_provider = (
+                st.session_state["model_provider"]
+                if st.session_state["model_provider"] in provider_options
+                else provider_options[0]
+            )
             model_provider = st.selectbox(
-                "KIE model provider",
+                "KIE model provider (override .env)",
                 options=provider_options,
-                index=provider_options.index(st.session_state["model_provider"]),
+                index=provider_options.index(current_provider),
                 key="cfg_provider",
             )
             model_id = st.text_input(
-                "Pinned model ID",
+                "Pinned model ID (override .env SCOPE3_MODEL_ID)",
                 value=st.session_state["model_id"],
                 key="cfg_model_id",
             )
+            model_endpoint = st.text_input(
+                "Gateway base URL (override .env OPENAI_BASE_URL)",
+                value=st.session_state.get("model_endpoint", ""),
+                placeholder="https://... (blank uses OpenAI default or .env)",
+                key="cfg_model_endpoint",
+            )
             model_version = st.text_input(
-                "Pinned model version",
+                "Pinned model version (defaults to model ID when blank)",
                 value=st.session_state["model_version"],
                 key="cfg_model_version",
             )
             api_key_env = st.text_input(
-                "API key environment variable (never stored as value)",
+                "API key env var name (never stored as value)",
                 value=st.session_state["api_key_env"],
                 key="cfg_api_key_env",
             )
@@ -119,7 +167,8 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
             st.session_state["enable_chart_vlm"] = enable_chart_vlm
             st.session_state["model_provider"] = model_provider
             st.session_state["model_id"] = model_id.strip()
-            st.session_state["model_version"] = model_version.strip()
+            st.session_state["model_endpoint"] = model_endpoint.strip()
+            st.session_state["model_version"] = model_version.strip() or model_id.strip()
             st.session_state["api_key_env"] = api_key_env.strip()
             st.session_state["target_f1"] = target_f1
             st.session_state["hitl_threshold"] = hitl_threshold
@@ -134,8 +183,9 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                     "parser_choice": parser_choice,
                     "enable_chart_vlm": enable_chart_vlm,
                     "model_provider": model_provider,
-                    "model_id": model_id,
-                    "model_version": model_version,
+                    "model_id": st.session_state["model_id"],
+                    "model_endpoint": st.session_state["model_endpoint"],
+                    "model_version": st.session_state["model_version"],
                     "api_key_env": api_key_env,
                     "target_f1": target_f1,
                     "hitl_threshold": hitl_threshold,

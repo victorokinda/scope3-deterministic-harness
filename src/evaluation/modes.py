@@ -12,7 +12,6 @@ from typing import Any
 from ..extraction.client import extract
 from ..extraction.profiles import ExtractionProfile
 from ..extraction.skills import load_skill
-from ..models.config import ModelConfig
 from ..pipeline.v2_runner import (
     HeuristicOfflineClient,
     RunConfig,
@@ -41,15 +40,26 @@ def evaluate_skill_against_ground_truth(
     db: HarnessDB,
     *,
     skill_path: Path,
-    model_provider: str = "offline",
-    model_id: str = "offline-heuristic",
-    model_version: str = "offline-1.0",
-    api_key_env: str = "OPENAI_API_KEY",
+    model_provider: str | None = None,
+    model_id: str | None = None,
+    model_version: str | None = None,
+    endpoint: str | None = None,
+    api_key_env: str | None = None,
+    env_file: Path | str = ".env",
     target_f1: Decimal = Decimal("0.95"),
 ) -> dict[str, Any]:
     """CLI-first Optimization mode: score a skill file against SQLite ground_truth labels."""
-    import os
+    from ..config import resolve_model_for_role
 
+    resolved = resolve_model_for_role(
+        "optimize",
+        provider=model_provider,
+        model_id=model_id,
+        model_version=model_version,
+        endpoint=endpoint,
+        api_key_env=api_key_env,
+        env_file=env_file,
+    )
     skill = load_skill(skill_path)
     gt_rows = db.list_ground_truth()
     docs_by_id = {d["document_id"]: d for d in db.list_documents()}
@@ -76,17 +86,11 @@ def evaluate_skill_against_ground_truth(
         if skill.supported_categories and doc["category"] not in skill.supported_categories:
             continue
         parsed = parsed_document_from_db(doc)
-        if model_provider == "offline":
+        if resolved.provider == "offline":
             client = HeuristicOfflineClient(doc)
-            mcfg = ModelConfig(provider="mock", model_id=model_id, model_version=model_version)
         else:
             client = None
-            mcfg = ModelConfig(
-                provider=model_provider,
-                model_id=model_id,
-                model_version=model_version,
-                api_key=os.getenv(api_key_env),  # type: ignore[arg-type]
-            )
+        mcfg = resolved.to_model_config()
         t0 = time.perf_counter()
         try:
             ext = extract(parsed, profile, skill, mcfg, client=client)
@@ -140,8 +144,8 @@ def evaluate_skill_against_ground_truth(
         "skill_version": skill.version,
         "skill_sha256": skill.sha256,
         "skill_path": str(skill_path),
-        "model_provider": model_provider,
-        "model_id": model_id,
+        "model_provider": resolved.provider,
+        "model_id": resolved.model_id,
         "documents_evaluated": len(per_doc),
         "precision": str(round(fm.precision, 4)) if fm and fm.precision is not None else "NA",
         "recall": str(round(fm.recall, 4)) if fm and fm.recall is not None else "NA",
@@ -157,7 +161,7 @@ def evaluate_skill_against_ground_truth(
 def run_capstone_benchmark(
     db: HarnessDB,
     *,
-    tiers: list[dict[str, str]],
+    tiers: list[dict[str, Any]],
     output_dir: Path,
     project_id: str = "default",
 ) -> dict[str, Any]:
@@ -169,10 +173,12 @@ def run_capstone_benchmark(
 
     for tier in tiers:
         tier_name = tier["tier"]
-        provider = tier.get("provider", "offline")
-        model_id = tier.get("model_id", "offline-heuristic")
-        model_version = tier.get("model_version", "1.0")
-        api_key_env = tier.get("api_key_env", "OPENAI_API_KEY")
+        provider = tier.get("provider")
+        model_id = tier.get("model_id")
+        model_version = tier.get("model_version")
+        endpoint = tier.get("endpoint")
+        api_key_env = tier.get("api_key_env")
+        env_file = tier.get("env_file", ".env")
 
         pipeline_summary = run_v2_pipeline(
             db,
@@ -183,7 +189,9 @@ def run_capstone_benchmark(
                 model_provider=provider,
                 model_id=model_id,
                 model_version=model_version,
+                endpoint=endpoint,
                 api_key_env=api_key_env,
+                env_file=env_file,
             ),
         )
 
@@ -210,7 +218,9 @@ def run_capstone_benchmark(
                 model_provider=provider,
                 model_id=model_id,
                 model_version=model_version,
+                endpoint=endpoint,
                 api_key_env=api_key_env,
+                env_file=env_file,
             )
             by_category[category] = {
                 "documents": score["documents_evaluated"],

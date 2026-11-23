@@ -13,6 +13,12 @@ import typer
 
 from . import __version__
 from .calculator.engine import calculate_project
+from .config import (
+    env_status_summary,
+    resolve_capstone_tiers,
+    resolve_model_for_role,
+    test_provider_connection,
+)
 from .evaluation.modes import evaluate_skill_against_ground_truth, run_capstone_benchmark
 from .evaluation.pcfbench import DEFAULT_PCFBENCH_DIR, fetch_pcfbench_task7
 from .evaluation.pcfbench_cv import build_hybrid_split, evaluate_pcfbench_split
@@ -139,23 +145,45 @@ def ingest_ledger(
     )
 
 
+@app.command("env-check")
+def env_check_cmd(
+    ping: Annotated[
+        bool, typer.Option("--ping", help="Attempt a lightweight models.list() gateway check.")
+    ] = False,
+) -> None:
+    """Show masked .env provider/model configuration (never prints API keys)."""
+    summary = env_status_summary()
+    if ping:
+        ok, msg = test_provider_connection(resolve_model_for_role("default"))
+        summary["connection_ok"] = ok
+        summary["connection_message"] = msg
+    typer.echo(json.dumps(summary, indent=2))
+
+
 @app.command("run")
 def run_pipeline_cmd(
     db_path: Annotated[Path, typer.Option("--db", help="SQLite DB path.")] = DEFAULT_DB_PATH,
     project_id: Annotated[str, typer.Option("--project", help="Project ID.")] = "default",
     mode: Annotated[str, typer.Option("--mode", help="default or capstone")] = "default",
     provider: Annotated[
-        str, typer.Option("--provider", help="offline, openai, openai-compatible, local")
-    ] = "offline",
+        str | None,
+        typer.Option(
+            "--provider", help="Override .env provider (offline, openai, openai-compatible, local)."
+        ),
+    ] = None,
     model_id: Annotated[
-        str, typer.Option("--model", help="Pinned model ID.")
-    ] = "offline-heuristic",
+        str | None, typer.Option("--model", help="Override .env SCOPE3_MODEL_ID.")
+    ] = None,
     model_version: Annotated[
-        str, typer.Option("--model-version", help="Pinned model version.")
-    ] = "1.0",
+        str | None,
+        typer.Option("--model-version", help="Override pinned version (defaults to model ID)."),
+    ] = None,
+    endpoint: Annotated[
+        str | None, typer.Option("--endpoint", help="Override .env OPENAI_BASE_URL.")
+    ] = None,
     api_key_env: Annotated[
-        str, typer.Option("--api-key-env", help="Env var holding API key.")
-    ] = "OPENAI_API_KEY",
+        str | None, typer.Option("--api-key-env", help="Override env var holding API key.")
+    ] = None,
     skill: Annotated[
         Path | None, typer.Option("--skill", help="Optional override skill JSON.")
     ] = None,
@@ -170,6 +198,7 @@ def run_pipeline_cmd(
             model_provider=provider,
             model_id=model_id,
             model_version=model_version,
+            endpoint=endpoint,
             api_key_env=api_key_env,
             skill_path=skill,
         ),
@@ -184,9 +213,18 @@ def optimize_cmd(
         "src/skills/construction_epd.v1.json"
     ),
     db_path: Annotated[Path, typer.Option("--db", help="SQLite DB path.")] = DEFAULT_DB_PATH,
-    provider: Annotated[str, typer.Option("--provider", help="Model provider.")] = "offline",
-    model_id: Annotated[str, typer.Option("--model", help="Model ID.")] = "offline-heuristic",
-    model_version: Annotated[str, typer.Option("--model-version", help="Model version.")] = "1.0",
+    provider: Annotated[
+        str | None, typer.Option("--provider", help="Override .env provider.")
+    ] = None,
+    model_id: Annotated[
+        str | None, typer.Option("--model", help="Override .env SCOPE3_MODEL_ID.")
+    ] = None,
+    model_version: Annotated[
+        str | None, typer.Option("--model-version", help="Override pinned version.")
+    ] = None,
+    endpoint: Annotated[
+        str | None, typer.Option("--endpoint", help="Override .env OPENAI_BASE_URL.")
+    ] = None,
     target_f1: Annotated[str, typer.Option("--target-f1", help="Target F1 threshold.")] = "0.95",
 ) -> None:
     """CLI-first Optimization mode for agent-driven KIE skill iteration against ground truth."""
@@ -197,6 +235,7 @@ def optimize_cmd(
         model_provider=provider,
         model_id=model_id,
         model_version=model_version,
+        endpoint=endpoint,
         target_f1=Decimal(target_f1),
     )
     typer.echo(json.dumps(report, indent=2))
@@ -211,53 +250,13 @@ def capstone_cmd(
     ] = Path("data/capstone_exports"),
     db_path: Annotated[Path, typer.Option("--db", help="SQLite DB path.")] = DEFAULT_DB_PATH,
     project_id: Annotated[str, typer.Option("--project", help="Project ID.")] = "default",
-    offline: Annotated[bool, typer.Option("--offline", help="Use offline mock tiers.")] = True,
+    offline: Annotated[
+        bool, typer.Option("--offline", help="Force offline mock tiers instead of .env tiers.")
+    ] = False,
 ) -> None:
-    """Run Capstone multi-tier benchmark and generate Method/Results/Discussion artifacts."""
+    """Run Capstone multi-tier benchmark using .env FRONTIER/MIDTIER/BUDGETTIER_MODEL_IDs."""
     db = HarnessDB(db_path)
-    tiers = (
-        [
-            {
-                "tier": "frontier",
-                "provider": "offline",
-                "model_id": "offline-frontier",
-                "model_version": "1.0",
-            },
-            {
-                "tier": "mid",
-                "provider": "offline",
-                "model_id": "offline-mid",
-                "model_version": "1.0",
-            },
-            {
-                "tier": "budget",
-                "provider": "offline",
-                "model_id": "offline-budget",
-                "model_version": "1.0",
-            },
-        ]
-        if offline
-        else [
-            {
-                "tier": "frontier",
-                "provider": "openai",
-                "model_id": "gpt-4o",
-                "model_version": "2024-08-06",
-            },
-            {
-                "tier": "mid",
-                "provider": "openai",
-                "model_id": "gpt-4o-mini",
-                "model_version": "2024-07-18",
-            },
-            {
-                "tier": "budget",
-                "provider": "openai",
-                "model_id": "gpt-4.1-nano",
-                "model_version": "2025-04-14",
-            },
-        ]
-    )
+    tiers = resolve_capstone_tiers(offline=offline)
     result = run_capstone_benchmark(db, tiers=tiers, output_dir=output_dir, project_id=project_id)
     typer.echo(json.dumps(result["artifacts"], indent=2))
 
@@ -381,16 +380,21 @@ def pcfbench_evaluate_cmd(
     fold: Annotated[
         int | None, typer.Option("--fold", help="Optional single CV fold index (0..k-1).")
     ] = None,
-    provider: Annotated[str, typer.Option("--provider", help="Model provider.")] = "offline",
+    provider: Annotated[
+        str | None, typer.Option("--provider", help="Override .env provider.")
+    ] = None,
     model_id: Annotated[
-        str, typer.Option("--model", help="Pinned model ID.")
-    ] = "offline-heuristic",
+        str | None, typer.Option("--model", help="Override .env SCOPE3_MODEL_ID.")
+    ] = None,
     model_version: Annotated[
-        str, typer.Option("--model-version", help="Pinned model version.")
-    ] = "1.0",
+        str | None, typer.Option("--model-version", help="Override pinned version.")
+    ] = None,
+    endpoint: Annotated[
+        str | None, typer.Option("--endpoint", help="Override .env OPENAI_BASE_URL.")
+    ] = None,
     api_key_env: Annotated[
-        str, typer.Option("--api-key-env", help="Env var holding API key.")
-    ] = "OPENAI_API_KEY",
+        str | None, typer.Option("--api-key-env", help="Override env var holding API key.")
+    ] = None,
     confirm_locked_test: Annotated[
         bool,
         typer.Option(
@@ -409,6 +413,7 @@ def pcfbench_evaluate_cmd(
             model_provider=provider,
             model_id=model_id,
             model_version=model_version,
+            endpoint=endpoint,
             api_key_env=api_key_env,
         )
     except Exception as exc:
