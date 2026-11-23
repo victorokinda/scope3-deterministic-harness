@@ -26,10 +26,23 @@ from .skills import ClimateSkill
 
 _RELEVANT_PAGE_RE = re.compile(
     r"\b(gwp|co2|climate\s*change|global\s*warming|declared\s*unit|functional\s*unit|"
+    r"unità\s*dichiarata|unidad\s*declarada|impatti\s*ambientali|"
     r"a1[\s\-–—]*a3|upstream|core\s*process|lca\s*results|environmental\s*impact|"
     r"density|grammage|conversion\s*factor|mass\s*per|kg\s*co2)\b",
     re.IGNORECASE,
 )
+_GWP_PAGE_RE = re.compile(
+    r"(gwp|global\s*warming|climate\s*change|potenziali\s*impatti|calentamiento\s*global|"
+    r"kg\s*co\s*2|co2\s*eq|co₂\s*eq|a1[\s\-–—]*a3)",
+    re.IGNORECASE,
+)
+_UNIT_SPEC_RE = re.compile(
+    r"(declared\s*unit|functional\s*unit|reference\s*flow|unità\s*dichiarata|"
+    r"unidad\s*declarada|density|densit|grammage|mass\s*per|kg/m2|g/m2|kg/m3|"
+    r"product\s*weight|net\s*weight|composition|composizione)",
+    re.IGNORECASE,
+)
+_DECIMAL_OR_SCI_RE = re.compile(r"[+-]?\d+[.,]\d+(?:[eE][+-]?\d+)?|\d+[eE][+-]\d+")
 
 
 @dataclass(frozen=True)
@@ -59,49 +72,169 @@ class ExtractionPayload(StrictModel):
     validation_status: str = "needs_review"
 
 
+def _norm_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _table_to_markdown(tbl: Any) -> str:
+    """Serialize a LayoutTable into a compact pipe-delimited Markdown table."""
+    rows_map: dict[int, list[tuple[int, str]]] = {}
+    for cell in tbl.cells:
+        clean = _norm_ws(cell.text).replace("|", "/")
+        rows_map.setdefault(int(cell.row_index), []).append((int(cell.column_index), clean))
+    if not rows_map:
+        return ""
+    lines: list[str] = []
+    for row_idx in sorted(rows_map):
+        cols = [txt for _, txt in sorted(rows_map[row_idx], key=lambda item: item[0])]
+        if any(cols):
+            lines.append("| " + " | ".join(cols) + " |")
+    return "\n".join(lines)
+
+
+def _dedupe_blocks_against_tables(blocks: tuple[Any, ...], tables: list[Any]) -> str:
+    """Join block text while dropping lines already verbatim inside the page's Markdown tables."""
+    cell_tokens: set[str] = set()
+    for tbl in tables:
+        for cell in tbl.cells:
+            norm = _norm_ws(cell.text)
+            if len(norm) >= 3:
+                cell_tokens.add(norm)
+    kept_lines: list[str] = []
+    seen_lines: set[str] = set()
+    for blk in blocks:
+        for raw_line in blk.text.splitlines():
+            norm = _norm_ws(raw_line)
+            if not norm or norm in seen_lines:
+                continue
+            if cell_tokens and norm in cell_tokens:
+                continue
+            seen_lines.add(norm)
+            kept_lines.append(norm)
+    return "\n".join(kept_lines)
+
+
+def _select_relevant_pages(document: ParsedDocument) -> set[int]:
+    """Deterministically score & select cover/unit/impact-table pages on long EPDs (>6 pages)."""
+    all_page_nums = {p.page_number for p in document.pages}
+    if len(document.pages) <= 6:
+        return all_page_nums
+
+    derived_by_page: dict[int, list[Any]] = {}
+    for dtbl in document.derived_tables:
+        derived_by_page.setdefault(int(dtbl.page_number), []).append(dtbl)
+
+    keep: set[int] = set()
+    if document.pages:
+        keep.add(document.pages[0].page_number)  # Always keep page 1 (cover/title)
+    keep.update(derived_by_page.keys())  # Always keep any VLM/derived table pages
+
+    unit_scores: list[tuple[int, int]] = []
+    impact_scores: list[tuple[int, int]] = []
+    regex_fallback: set[int] = set()
+
+    for page in document.pages:
+        pno = page.page_number
+        page_tables = [*page.tables, *derived_by_page.get(pno, [])]
+        page_text = "\n".join(
+            [*(b.text for b in page.blocks), *(c.text for t in page_tables for c in t.cells)]
+        )
+        if _RELEVANT_PAGE_RE.search(page_text):
+            regex_fallback.add(pno)
+        if pno == document.pages[0].page_number:
+            continue
+
+        num_hits = len(_DECIMAL_OR_SCI_RE.findall(page_text))
+        gwp_hits = len(_GWP_PAGE_RE.findall(page_text))
+        unit_hits = len(_UNIT_SPEC_RE.findall(page_text))
+        has_tables = len(page_tables) > 0
+
+        if unit_hits > 0:
+            u_score = unit_hits * 3 + (2 if num_hits >= 1 else 0) + (2 if pno <= 5 else 0)
+            unit_scores.append((u_score, pno))
+
+        if gwp_hits > 0 and (num_hits >= 3 or has_tables):
+            # Strongly favor actual results tables over prose/glossary/interpretation pages
+            i_score = (
+                min(gwp_hits, 8) * 4
+                + min(num_hits, 25) * 2
+                + (15 if has_tables else 0)
+                - (8 if not has_tables and num_hits < 5 else 0)
+            )
+            impact_scores.append((i_score, pno))
+
+    for _, pno in sorted(unit_scores, reverse=True)[:2]:
+        keep.add(pno)
+    top_impact = [pno for _, pno in sorted(impact_scores, reverse=True)[:4]]
+    for pno in top_impact:
+        keep.add(pno)
+        # Keep immediate continuation page if it holds dense scientific-notation table spillovers
+        nxt = pno + 1
+        if nxt in all_page_nums and nxt not in keep:
+            nxt_page = next((p for p in document.pages if p.page_number == nxt), None)
+            if nxt_page is not None:
+                nxt_txt = " ".join(
+                    [
+                        *(b.text for b in nxt_page.blocks),
+                        *(c.text for t in nxt_page.tables for c in t.cells),
+                    ]
+                )
+                if len(re.findall(r"[+-]?\d+[.,]\d+[eE][+-]?\d+", nxt_txt)) >= 6:
+                    keep.add(nxt)
+
+    # Safety fallback: if no high-confidence numeric GWP page was scored, include regex matches
+    if not impact_scores:
+        keep.update(pno for pno in all_page_nums if pno <= 3)
+        keep.update(regex_fallback)
+
+    return keep
+
+
 def _compact_document_for_llm(document: ParsedDocument) -> dict[str, Any]:
-    """Strip bulky coordinate arrays and filter boilerplate pages on long EPDs (>8 pages)."""
-    filter_pages = len(document.pages) > 8
+    """Compress ParsedDocument via Option A (Markdown tables + dedup) & Option B (page scoring)."""
+    selected_pages = _select_relevant_pages(document)
+    derived_by_page: dict[int, list[Any]] = {}
+    for dtbl in document.derived_tables:
+        derived_by_page.setdefault(int(dtbl.page_number), []).append(dtbl)
+
     pages_compact = []
     for page in document.pages:
-        if filter_pages and page.page_number > 3:
-            page_text = " ".join(
-                [*(b.text for b in page.blocks), *(c.text for t in page.tables for c in t.cells)]
-            )
-            if not _RELEVANT_PAGE_RE.search(page_text):
-                continue
-        blocks = [{"block_id": b.block_id, "text": b.text} for b in page.blocks if b.text.strip()]
-        tables = []
-        for tbl in page.tables:
-            cells = [
-                {
-                    "cell_id": c.cell_id,
-                    "r": c.row_index,
-                    "c": c.column_index,
-                    "text": c.text,
-                }
-                for c in tbl.cells
-                if c.text.strip()
-            ]
-            if cells:
-                tables.append(
-                    {
-                        "table_id": tbl.table_id,
-                        "header_rows": [list(r) for r in tbl.header_rows],
-                        "cells": cells,
-                    }
-                )
-        pages_compact.append(
-            {
-                "page_number": page.page_number,
-                "blocks": blocks,
-                "tables": tables,
-            }
-        )
+        if page.page_number not in selected_pages:
+            continue
+        page_tables = [*page.tables, *derived_by_page.get(page.page_number, [])]
+        md_tables = []
+        for tbl in page_tables:
+            md = _table_to_markdown(tbl)
+            if md:
+                md_tables.append({"id": tbl.table_id, "md": md})
+        deduped_text = _dedupe_blocks_against_tables(page.blocks, page_tables)
+        entry: dict[str, Any] = {
+            "page": page.page_number,
+            "text": deduped_text,
+        }
+        if md_tables:
+            entry["tables"] = md_tables
+        pages_compact.append(entry)
+
     return {
         "document_id": document.document_id,
         "document_sha256": document.document_sha256,
         "pages": pages_compact,
+    }
+
+
+def _compact_skill_for_llm(skill: ClimateSkill) -> dict[str, Any]:
+    """Project ClimateSkill to runtime-only extraction rules (omit sha256/rubric/fixture metadata)."""
+    return {
+        "skill_id": skill.skill_id,
+        "version": skill.version,
+        "shared_core_rules": list(skill.shared_core_rules),
+        "terminology_rules": list(skill.terminology_rules),
+        "indicator_rules": list(skill.indicator_rules),
+        "variant_scenario_rules": list(skill.variant_scenario_rules),
+        "prohibited_inferences": list(skill.prohibited_inferences),
+        "abstentions": list(skill.abstentions),
+        "examples": list(skill.examples),
     }
 
 
@@ -114,8 +247,13 @@ def build_extraction_request(
 ) -> ExtractionRequest:
     return ExtractionRequest(
         document=_compact_document_for_llm(document),
-        profile=profile.model_dump(mode="json"),
-        skill=skill.model_dump(mode="json"),
+        profile={
+            "purpose": profile.purpose,
+            "requested_fields": list(profile.requested_fields),
+            "decimal_separator": profile.decimal_separator,
+            "thousands_separator": profile.thousands_separator,
+        },
+        skill=_compact_skill_for_llm(skill),
         model={
             "provider": model_config.provider,
             "model_id": model_config.model_id,

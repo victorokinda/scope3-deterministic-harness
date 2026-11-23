@@ -73,7 +73,12 @@ class InstructorOpenAIClient:
             "response_model": ExtractionPayload,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(request, sort_keys=True)},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        request, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+                    ),
+                },
             ],
         }
         is_gemini_compat = bool(
@@ -238,24 +243,46 @@ def extract(
 
     if (clean_lifecycle or not orig_lifecycle) and (bad_citation_ids or quarantined_lc_notes):
         selected["citations"] = valid_citations_raw
-        selected["lifecycle_values"] = clean_lifecycle
-        # Also filter conversion_properties & declared_units referencing quarantined citations
-        selected["conversion_properties"] = [
-            p
-            for p in selected.get("conversion_properties", [])
-            if not isinstance(p, dict)
-            or not p.get("citation_ids")
-            or any(cid in valid_citations_map for cid in p.get("citation_ids", []))
-        ]
-        clean_units = [
-            u
-            for u in selected.get("declared_units", [])
-            if not isinstance(u, dict)
-            or not u.get("citation_ids")
-            or any(cid in valid_citations_map for cid in u.get("citation_ids", []))
-        ]
+
+        def _filter_cited_items(items: list[Any]) -> list[Any]:
+            kept: list[Any] = []
+            for item in items:
+                if not isinstance(item, dict):
+                    kept.append(item)
+                    continue
+                cids = item.get("citation_ids")
+                if cids is None:
+                    kept.append(item)
+                    continue
+                valid_cids = [cid for cid in cids if cid in valid_citations_map]
+                if valid_cids:
+                    patched = dict(item)
+                    patched["citation_ids"] = valid_cids
+                    kept.append(patched)
+            return kept
+
+        selected["lifecycle_values"] = _filter_cited_items(clean_lifecycle)
+        selected["conversion_properties"] = _filter_cited_items(
+            list(selected.get("conversion_properties", []))
+        )
+        selected["product_variants"] = _filter_cited_items(
+            list(selected.get("product_variants", []))
+        )
+        clean_units = _filter_cited_items(list(selected.get("declared_units", [])))
         if clean_units or not selected.get("declared_units"):
             selected["declared_units"] = clean_units
+        # Also sanitize any LLM-emitted uncertainties referencing quarantined citations
+        sanitized_unc: list[Any] = []
+        for unc in extra_uncertainties:
+            if isinstance(unc, dict) and unc.get("citation_ids"):
+                patched = dict(unc)
+                patched["citation_ids"] = [
+                    cid for cid in unc["citation_ids"] if cid in valid_citations_map
+                ]
+                sanitized_unc.append(patched)
+            else:
+                sanitized_unc.append(unc)
+        extra_uncertainties = sanitized_unc
         for cid in sorted(bad_citation_ids):
             extra_uncertainties.append(
                 {

@@ -562,6 +562,30 @@ def evaluate_pcfbench_split(
                 parser=parser,
                 cache_lock=cache_lock,
             )
+            # Option E: Selective VLM table transcription ONLY when text parsing finds 0 numeric GWP tables
+            if (
+                resolved.provider != "offline"
+                and client_factory is None
+                and not parsed.derived_tables
+            ):
+                from dataclasses import replace as dc_replace
+
+                from ..ingestion.pipeline import (
+                    needs_vision_table_fallback,
+                    transcribe_image_tables_with_vlm,
+                )
+
+                if needs_vision_table_fallback(parsed):
+                    vlm_tables = transcribe_image_tables_with_vlm(
+                        pdf_path, parsed, env_file=env_file
+                    )
+                    if vlm_tables:
+                        parsed = dc_replace(parsed, derived_tables=vlm_tables)
+                        cache_file = parse_cache_dir / f"{doc_sha or rec_id}.json"
+                        with cache_lock:
+                            tmp = cache_file.with_suffix(".tmp")
+                            tmp.write_text(parsed.to_json(), encoding="utf-8")
+                            tmp.replace(cache_file)
         except Exception as exc:
             with lock:
                 progress_counter[0] += 1

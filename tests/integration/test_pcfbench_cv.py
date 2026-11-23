@@ -113,8 +113,13 @@ def test_evaluate_cv_direct_and_deterministic_conversion_with_zero_leakage(tmp_p
             assert "expected_output" not in json.dumps(request)
             doc_id = request["document"]["document_id"]
             doc_sha = request["document"]["document_sha256"]
-            block = request["document"]["pages"][0]["blocks"][0]
-            text = block["text"]
+            page0 = request["document"]["pages"][0]
+            if "blocks" in page0 and page0["blocks"]:
+                text = page0["blocks"][0]["text"]
+                elem_id = page0["blocks"][0]["block_id"]
+            else:
+                text = page0.get("text", "")
+                elem_id = "p1-b1"
             is_tonne = "1750" in text
             val_raw = "1750" if is_tonne else "1.75"
             unit = "kg_CO2e/metric_ton" if is_tonne else "kg_CO2e/kg"
@@ -167,7 +172,7 @@ def test_evaluate_cv_direct_and_deterministic_conversion_with_zero_leakage(tmp_p
                         "document_sha256": doc_sha,
                         "source_artifact_id": "art-1",
                         "page_number": 1,
-                        "element_id": block["block_id"],
+                        "element_id": elem_id,
                         "text_excerpt": text[:160],
                     }
                 ],

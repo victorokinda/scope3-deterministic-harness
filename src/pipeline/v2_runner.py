@@ -99,6 +99,23 @@ def parsed_document_from_db(doc_row: dict[str, Any]) -> ParsedDocument:
                     tables=tables,
                 )
             )
+        derived_tables = tuple(
+            LayoutTable(
+                table_id=t["table_id"],
+                page_number=int(t["page_number"]),
+                cells=tuple(
+                    TableCell(
+                        cell_id=c["cell_id"],
+                        text=c["text"],
+                        row_index=int(c["row_index"]),
+                        column_index=int(c["column_index"]),
+                    )
+                    for c in t.get("cells", [])
+                ),
+                header_rows=tuple(tuple(r) for r in t.get("header_rows", [])),
+            )
+            for t in payload.get("derived_tables", [])
+        )
         return ParsedDocument(
             document_id=doc_row["document_id"],
             document_sha256=doc_row["sha256"],
@@ -106,6 +123,7 @@ def parsed_document_from_db(doc_row: dict[str, Any]) -> ParsedDocument:
             parser_version=doc_row["parser_version"],
             configuration={},
             pages=tuple(pages),
+            derived_tables=derived_tables,
         )
     # Fallback for HTML/XLSX capture
     capture = payload.get("capture", {})
