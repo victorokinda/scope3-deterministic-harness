@@ -15,6 +15,8 @@ from . import __version__
 from .calculator.engine import calculate_project
 from .evaluation.modes import evaluate_skill_against_ground_truth, run_capstone_benchmark
 from .evaluation.pcfbench import DEFAULT_PCFBENCH_DIR, fetch_pcfbench_task7
+from .evaluation.pcfbench_cv import build_hybrid_split, evaluate_pcfbench_split
+from .extraction.skills import archive_and_update_skill, rollback_skill
 from .ingestion.flexible_ledger import load_flexible_ledger
 from .ingestion.pipeline import ingest_folder_to_db
 from .models.calculation import ValidatedCalculationInput
@@ -332,6 +334,117 @@ def pcfbench_fetch_cmd(
         on_progress=lambda msg, _pct: typer.echo(msg, err=True),
     )
     typer.echo(json.dumps(summary.to_dict(), indent=2))
+
+
+@pcfbench_app.command("split")
+def pcfbench_split_cmd(
+    pcfbench_dir: Annotated[
+        Path, typer.Option("--dir", help="PCFBench folder containing fetch_manifest.json.")
+    ] = DEFAULT_PCFBENCH_DIR,
+    test_size: Annotated[
+        int, typer.Option("--test-size", help="Number of locked holdout test EPDs.")
+    ] = 40,
+    folds: Annotated[int, typer.Option("--folds", help="Number of CV folds on remainder.")] = 5,
+    seed: Annotated[int, typer.Option("--seed", help="Random seed for reproducible split.")] = 42,
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite an existing locked split manifest.")
+    ] = False,
+) -> None:
+    """Create the stratified hybrid split (40 locked test + 5-fold CV) over fetched PDFs."""
+    try:
+        payload = build_hybrid_split(
+            pcfbench_dir, test_size=test_size, n_folds=folds, seed=seed, force=force
+        )
+    except Exception as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "ready_pdf_count": payload["ready_pdf_count"],
+                "locked_test_size": payload["locked_test_size"],
+                "cv_total_size": payload["cv_total_size"],
+                "n_folds": payload["n_folds"],
+                "category_counts": payload["category_counts"],
+            },
+            indent=2,
+        )
+    )
+
+
+@pcfbench_app.command("evaluate")
+def pcfbench_evaluate_cmd(
+    pcfbench_dir: Annotated[
+        Path, typer.Option("--dir", help="PCFBench folder containing manifests and PDFs.")
+    ] = DEFAULT_PCFBENCH_DIR,
+    split: Annotated[str, typer.Option("--split", help="'cv' (default) or 'test'")] = "cv",
+    fold: Annotated[
+        int | None, typer.Option("--fold", help="Optional single CV fold index (0..k-1).")
+    ] = None,
+    provider: Annotated[str, typer.Option("--provider", help="Model provider.")] = "offline",
+    model_id: Annotated[
+        str, typer.Option("--model", help="Pinned model ID.")
+    ] = "offline-heuristic",
+    model_version: Annotated[
+        str, typer.Option("--model-version", help="Pinned model version.")
+    ] = "1.0",
+    api_key_env: Annotated[
+        str, typer.Option("--api-key-env", help="Env var holding API key.")
+    ] = "OPENAI_API_KEY",
+    confirm_locked_test: Annotated[
+        bool,
+        typer.Option(
+            "--confirm-locked-test",
+            help="Explicitly unlock final evaluation on the 40 locked test EPDs.",
+        ),
+    ] = False,
+) -> None:
+    """Evaluate KIE skills across 5-fold CV (or locked test) against PCFBench Task 7."""
+    try:
+        report = evaluate_pcfbench_split(
+            pcfbench_dir,
+            split=split,
+            fold=fold,
+            confirm_locked_test=confirm_locked_test,
+            model_provider=provider,
+            model_id=model_id,
+            model_version=model_version,
+            api_key_env=api_key_env,
+        )
+    except Exception as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(json.dumps(report, indent=2))
+
+
+@pcfbench_app.command("archive-skill")
+def pcfbench_archive_skill_cmd(
+    skill_id: Annotated[str, typer.Argument(help="Family skill ID (e.g. food_beverages).")],
+    candidate_file: Annotated[
+        Path, typer.Option("--file", help="Path to updated skill JSON payload.")
+    ],
+) -> None:
+    """Archive current active skill into src/skills/archive/ and activate the updated skill."""
+    payload = json.loads(candidate_file.read_text(encoding="utf-8"))
+    active, archived = archive_and_update_skill(skill_id, payload)
+    typer.echo(
+        json.dumps({"active_skill": str(active), "archived_previous": str(archived)}, indent=2)
+    )
+
+
+@pcfbench_app.command("rollback-skill")
+def pcfbench_rollback_skill_cmd(
+    skill_id: Annotated[str, typer.Argument(help="Family skill ID to roll back.")],
+) -> None:
+    """Restore the most recent archived version of a skill from src/skills/archive/."""
+    try:
+        active, restored_from = rollback_skill(skill_id)
+    except Exception as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(
+        json.dumps({"active_skill": str(active), "restored_from": str(restored_from)}, indent=2)
+    )
 
 
 @app.command("ui")

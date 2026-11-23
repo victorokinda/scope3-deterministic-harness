@@ -216,12 +216,41 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
 
             manifest = load_fetch_manifest(st.session_state["pcfbench_dir"])
             if manifest:
+                from src.evaluation.pcfbench_cv import build_hybrid_split, load_split_manifest
+
                 ms = manifest.get("summary", {})
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Manifest rows", ms.get("total_rows", 0), border=True)
                 m2.metric("Ready PDFs", ms.get("ready_pdfs", 0), border=True)
                 m3.metric("Unavailable URLs", ms.get("unavailable", 0), border=True)
                 m4.metric("Fetch errors", ms.get("errors", 0), border=True)
+
+                split_info = load_split_manifest(st.session_state["pcfbench_dir"])
+                if split_info:
+                    s1, s2, s3 = st.columns(3)
+                    s1.metric(
+                        "Locked test EPDs", split_info.get("locked_test_size", 0), border=True
+                    )
+                    s2.metric("CV pool EPDs", split_info.get("cv_total_size", 0), border=True)
+                    s3.metric("CV folds", split_info.get("n_folds", 5), border=True)
+                elif ms.get("ready_pdfs", 0) >= 6:
+                    if st.button(
+                        "Build hybrid split (40 locked test + 5-fold CV)",
+                        icon=":material/call_split:",
+                        key="cfg_pcfbench_build_split_btn",
+                    ):
+                        try:
+                            created = build_hybrid_split(
+                                Path(st.session_state["pcfbench_dir"]), test_size=40, n_folds=5
+                            )
+                            st.success(
+                                f"Split locked: {created['locked_test_size']} test + "
+                                f"{created['cv_total_size']} across {created['n_folds']} CV folds.",
+                                icon=":material/check_circle:",
+                            )
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc), icon=":material/error:")
 
             st.markdown("**Evaluation & optimization CLI commands**")
             pcf_dir_val = st.session_state["pcfbench_dir"]

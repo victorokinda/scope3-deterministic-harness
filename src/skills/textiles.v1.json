@@ -1,0 +1,34 @@
+{
+  "skill_id": "textiles",
+  "version": "1.0.0",
+  "supported_categories": ["construction_epd", "textiles"],
+  "supported_methods": ["EN 15804", "ISO 14025", "Environdec PCR Textiles"],
+  "standard_versions": ["EN 15804+A2", "ISO 14025 as reported"],
+  "terminology_rules": [
+    "retain declared unit verbatim (1 kg fabric, 1 m2 textile, 1 garment)",
+    "extract areal weight (g/m2 or kg/m2) or garment mass when declared unit is not kg"
+  ],
+  "indicator_rules": [
+    "prefer GWP-total for A1-A3 cradle-to-gate",
+    "keep biogenic fiber uptake/emissions separate from GWP-fossil",
+    "preserve explicit MND/INA entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "match exact yarn/fiber composition and color/finish variant requested"
+  ],
+  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "UNIT_UNPARSEABLE"],
+  "examples": [
+    "carpet or fabric declared per 1 m2 must also capture total mass per m2 as a conversion property"
+  ],
+  "prohibited_inferences": ["sum modules in-model", "convert m2 to kg in-model"],
+  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
+  "regression_fixture_ids": ["clean-a1-a3", "density-grammage-bridge"]
+}

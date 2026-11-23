@@ -1,0 +1,36 @@
+{
+  "skill_id": "metal_mineral_plastic_glass",
+  "version": "1.0.0",
+  "supported_categories": ["construction_epd", "metal_mineral_plastic_glass"],
+  "supported_methods": ["EN 15804", "ISO 14025"],
+  "standard_versions": ["EN 15804+A1", "EN 15804+A2", "ISO 14025 as reported"],
+  "terminology_rules": [
+    "retain declared unit verbatim (1 kg, 1 tonne, 1 m2, 1 m3)",
+    "capture mass per unit area or density when declared unit is not mass",
+    "match exact product grade, thickness, or alloy variant requested"
+  ],
+  "indicator_rules": [
+    "prefer GWP-total for A1-A3 cradle-to-gate unless otherwise specified",
+    "distinguish GWP-total, GWP-fossil, GWP-biogenic, and GWP-luluc",
+    "preserve explicit MND/INA entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "select the exact product variant matching requested product_name and thickness/coating",
+    "do not average across multiple product tables"
+  ],
+  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "UNIT_UNPARSEABLE", "TABLE_CELL_LINK_UNCERTAIN"],
+  "examples": [
+    "coated laminated glass declared per 1 m2 must also extract mass per m2 (kg/m2) as a conversion property"
+  ],
+  "prohibited_inferences": ["sum lifecycle modules", "divide by mass in-model", "substitute GWP-fossil for GWP-total"],
+  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
+  "regression_fixture_ids": ["clean-a1-a3", "density-grammage-bridge"]
+}

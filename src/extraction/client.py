@@ -14,7 +14,7 @@ from .grounding import validate_grounding
 from .parsers import ExtractionPayload, build_extraction_request, select_requested_fields
 from .profiles import ExtractionProfile
 from .prompts import SYSTEM_PROMPT, prompt_hash
-from .skills import ClimateSkill
+from .skills import KNOWN_EPD_FAMILY_SKILLS, ClimateSkill
 
 
 class StructuredExtractionClient(Protocol):
@@ -89,13 +89,16 @@ def extract(
 ) -> EPDExtractionResult:
     if document.document_sha256 is None:
         raise ValueError("parsed document must have a content hash")
-    if skill.skill_id not in {"construction_epd", "it_equipment_pcf"}:
-        raise ValueError("unsupported climate skill")
-    expected = {
-        "construction_epd": DocumentCategory.CONSTRUCTION_EPD,
-        "it_equipment_pcf": DocumentCategory.IT_EQUIPMENT_PCF,
-    }[skill.skill_id]
-    if expected.value not in skill.supported_categories:
+    if skill.skill_id == "it_equipment_pcf":
+        expected = DocumentCategory.IT_EQUIPMENT_PCF
+    elif skill.skill_id in KNOWN_EPD_FAMILY_SKILLS:
+        expected = DocumentCategory.CONSTRUCTION_EPD
+    else:
+        raise ValueError(f"unsupported climate skill: {skill.skill_id}")
+    if (
+        expected.value not in skill.supported_categories
+        and skill.skill_id not in skill.supported_categories
+    ):
         raise ValueError("skill category contract is inconsistent")
     active_client = client or InstructorOpenAIClient(model_config)
     request = build_extraction_request(

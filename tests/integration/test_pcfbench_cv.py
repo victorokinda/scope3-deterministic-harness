@@ -1,0 +1,238 @@
+"""Tests for PCFBench hybrid 40-Test + 5-Fold CV split, Deterministic-Divide scoring, and skill archiving."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from src.cli import app
+from src.evaluation.pcfbench_cv import build_hybrid_split, evaluate_pcfbench_split, values_match
+from src.extraction.skills import (
+    archive_and_update_skill,
+    list_archived_skills,
+    rollback_skill,
+    select_skill_by_id,
+)
+from typer.testing import CliRunner
+
+
+def _make_epd_pdf(path: Path, text: str) -> str:
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), text)
+    doc.save(path)
+    doc.close()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _setup_synthetic_pcfbench(root: Path, count: int = 12) -> None:
+    pdf_dir = root / "pdfs"
+    pdf_dir.mkdir(parents=True, exist_ok=True)
+    categories = [
+        ("Food & beverages", "food_beverages"),
+        ("Chemical products", "chemical"),
+        ("Metal, mineral, plastic & glass products", "metal_mineral_plastic_glass"),
+    ]
+    items = []
+    for i in range(count):
+        cat_name, fam = categories[i % len(categories)]
+        rec_id = f"id-{i:04d}"
+        pdf_path = pdf_dir / f"epd{i:04d}.pdf"
+        # Even items declare directly in kg_CO2e/kg; odd items declare per metric_ton (requires deterministic calc!)
+        if i % 2 == 0:
+            txt = f"EPD {i}\nProduct: Item {i}\nDeclared Unit: 1 kg\nGWP-total A1-A3: 1.75 kg CO2e/kg\n"
+        else:
+            txt = f"EPD {i}\nProduct: Item {i}\nDeclared Unit: 1 tonne\nGWP-total A1-A3: 1750 kg CO2e/metric_ton\n"
+        sha = _make_epd_pdf(pdf_path, txt)
+        items.append(
+            {
+                "id": rec_id,
+                "epd_code": f"epd{i:04d}",
+                "source_url": f"https://environdec.com/library/epd{i:04d}",
+                "product_name": f"Item {i}",
+                "description": f"Test product {i}",
+                "quantity_unit": "kilogram",
+                "product_category": cat_name,
+                "family_skill": fam,
+                "expected_output": {"kgco2e": 1.75},
+                "pdf_path": str(pdf_path),
+                "sha256": sha,
+                "status": "downloaded",
+                "error": None,
+            }
+        )
+    (root / "fetch_manifest.json").write_text(
+        json.dumps(
+            {"summary": {"total_rows": count, "ready_pdfs": count}, "items": items}, indent=2
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_hybrid_split_is_stratified_disjoint_and_locked(tmp_path: Path) -> None:
+    _setup_synthetic_pcfbench(tmp_path, count=15)
+    split = build_hybrid_split(tmp_path, test_size=5, n_folds=5, seed=42)
+    assert split["locked_test_size"] == 5
+    assert split["cv_total_size"] == 10
+    test_set = set(split["locked_test_ids"])
+    cv_ids = [rid for fold in split["cv_folds"].values() for rid in fold]
+    assert len(cv_ids) == 10
+    assert test_set.isdisjoint(cv_ids)
+
+    # Refuses silent overwrite without force=True
+    with pytest.raises(FileExistsError):
+        build_hybrid_split(tmp_path, test_size=5, n_folds=5)
+
+
+def test_evaluate_cv_direct_and_deterministic_conversion_with_zero_leakage(tmp_path: Path) -> None:
+    _setup_synthetic_pcfbench(tmp_path, count=10)
+    build_hybrid_split(tmp_path, test_size=4, n_folds=3, seed=7)
+
+    # Locked test requires explicit confirmation
+    with pytest.raises(PermissionError):
+        evaluate_pcfbench_split(tmp_path, split="test", confirm_locked_test=False)
+
+    seen_requests: list[dict[str, Any]] = []
+
+    class InspectingClient:
+        def __init__(self, safe_case: dict[str, Any]) -> None:
+            # Verify expected_output is NEVER present in the case dict
+            assert "expected_output" not in safe_case
+            self.safe_case = safe_case
+
+        def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
+            _ = system_prompt
+            seen_requests.append(request)
+            assert "expected_output" not in json.dumps(request)
+            doc_id = request["document"]["document_id"]
+            doc_sha = request["document"]["document_sha256"]
+            block = request["document"]["pages"][0]["blocks"][0]
+            text = block["text"]
+            is_tonne = "1750" in text
+            val_raw = "1750" if is_tonne else "1.75"
+            unit = "kg_CO2e/metric_ton" if is_tonne else "kg_CO2e/kg"
+            du = "metric_ton" if is_tonne else "kg"
+            return {
+                "report_title": f"EPD {doc_id}",
+                "product_variants": [
+                    {
+                        "variant_id": "v1",
+                        "product_name_raw": self.safe_case["product_name"],
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "declared_units": [
+                    {
+                        "raw_text": f"1 {du}",
+                        "quantity_raw": "1",
+                        "quantity": "1",
+                        "canonical_unit": du,
+                        "unit_mapping_status": "mapped",
+                        "functional_or_declared": "declared",
+                        "epistemic_status": "reported",
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "conversion_properties": [],
+                "lifecycle_values": [
+                    {
+                        "value_id": "val-1",
+                        "indicator_raw": "GWP-total",
+                        "indicator_canonical": "GWP-total",
+                        "module_raw": "A1-A3",
+                        "module_canonical": "A1-A3",
+                        "value_raw": val_raw,
+                        "value": val_raw,
+                        "unit_raw": unit,
+                        "unit_canonical": unit,
+                        "product_variant_id": "v1",
+                        "scenario_id": "s1",
+                        "boundary_raw": "cradle_to_gate",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    }
+                ],
+                "citations": [
+                    {
+                        "citation_id": "c1",
+                        "document_id": doc_id,
+                        "document_sha256": doc_sha,
+                        "source_artifact_id": "art-1",
+                        "page_number": 1,
+                        "element_id": block["block_id"],
+                        "text_excerpt": text[:160],
+                    }
+                ],
+                "uncertainties": [],
+                "composite_confidence": "0.99",
+                "validation_status": "needs_review",
+            }
+
+    report = evaluate_pcfbench_split(
+        tmp_path,
+        split="cv",
+        model_provider="mock",
+        model_id="mock-opt",
+        model_version="1.0",
+        client_factory=InspectingClient,
+    )
+    assert report["total_evaluated"] == 6
+    assert report["total_passed"] == 6
+    assert report["average_fold_pass_rate"] == 1.0
+    assert report["deterministic_conversions_used"] >= 1
+    assert seen_requests
+
+    # Explicit final locked test run
+    test_report = evaluate_pcfbench_split(
+        tmp_path,
+        split="test",
+        confirm_locked_test=True,
+        model_provider="mock",
+        model_id="mock-opt",
+        model_version="1.0",
+        client_factory=InspectingClient,
+    )
+    assert test_report["total_evaluated"] == 4
+    assert test_report["total_passed"] == 4
+
+
+def test_skill_archiving_version_bump_and_rollback(tmp_path: Path) -> None:
+    skills_copy = tmp_path / "skills"
+    shutil.copytree(Path("src/skills"), skills_copy)
+
+    orig = select_skill_by_id("food_beverages", skills_dir=skills_copy)
+    assert orig.version == "1.0.0"
+
+    raw = json.loads((skills_copy / "food_beverages.v1.json").read_text(encoding="utf-8"))
+    raw["terminology_rules"].append("check table footnotes for packaging weight")
+    _, archived = archive_and_update_skill("food_beverages", raw, skills_dir=skills_copy)
+    assert archived.is_file()
+    assert len(list_archived_skills("food_beverages", skills_dir=skills_copy)) == 1
+
+    bumped = select_skill_by_id("food_beverages", skills_dir=skills_copy)
+    assert bumped.version == "1.0.1"
+    assert bumped.sha256 != orig.sha256
+
+    rollback_skill("food_beverages", skills_dir=skills_copy)
+    restored = select_skill_by_id("food_beverages", skills_dir=skills_copy)
+    assert restored.version == "1.0.0"
+    assert restored.sha256 == orig.sha256
+
+
+def test_values_match_and_cli_pcfbench_commands() -> None:
+    assert values_match(Decimal("1.7500"), 1.75) is True
+    assert values_match(Decimal("1.752"), 1.75) is True
+    assert values_match(Decimal("2.10"), 1.75) is False
+
+    res = CliRunner().invoke(app, ["pcfbench", "--help"])
+    assert res.exit_code == 0
+    for cmd in ("fetch", "split", "evaluate", "archive-skill", "rollback-skill"):
+        assert cmd in res.stdout
