@@ -1,14 +1,155 @@
-"""Tab 5: Visual HITL workbench + Ground-truthing / corpus annotation interface."""
+"""Tab 5: Visual HITL workbench + Ground-truthing / corpus annotation interface with PDF preview."""
 
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
 
 from src.pipeline.v2_runner import apply_hitl_override_and_calculate
 from src.store.db import HarnessDB
+
+
+def _render_pdf_viewer(doc: dict[str, Any], *, key_prefix: str, height: int = 600) -> None:
+    """Render an inline PDF preview (native st.pdf with PyMuPDF fallback) + download/open button."""
+    source_str = doc.get("source_path") or ""
+    source_path = Path(source_str) if source_str else None
+    filename = doc.get("filename") or (source_path.name if source_path else "document.pdf")
+
+    if source_path is None or not source_path.is_file():
+        st.warning(
+            f"Original source file not found on disk (`{source_str or 'unknown path'}`). "
+            "Parsed text and tables remain available from SQLite.",
+            icon=":material/warning:",
+        )
+        return
+
+    file_bytes = source_path.read_bytes()
+    is_pdf = source_path.suffix.casefold() == ".pdf"
+
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.caption(f"Source file: `{source_path}`")
+        st.download_button(
+            "Download / open PDF" if is_pdf else "Download source file",
+            data=file_bytes,
+            file_name=filename,
+            mime="application/pdf" if is_pdf else "application/octet-stream",
+            icon=":material/open_in_new:",
+            key=f"{key_prefix}_dl_src",
+        )
+
+    if not is_pdf:
+        st.info(
+            f"Inline PDF preview applies to PDF files (this source is `{source_path.suffix}`). "
+            "Use the download button above or view parsed content alongside.",
+            icon=":material/description:",
+        )
+        return
+
+    try:
+        st.pdf(
+            file_bytes,
+            height=height,
+            alt=f"Inline PDF preview for {filename}",
+            key=f"{key_prefix}_pdf_native",
+        )
+    except Exception:
+        # Graceful PyMuPDF page-image fallback when streamlit-pdf is unavailable
+        try:
+            import pymupdf
+
+            with pymupdf.open(stream=file_bytes, filetype="pdf") as pdf_doc:
+                page_count = len(pdf_doc)
+                if page_count == 0:
+                    st.warning("PDF contains zero pages.")
+                    return
+                page_num = st.number_input(
+                    "PDF page",
+                    min_value=1,
+                    max_value=page_count,
+                    value=1,
+                    step=1,
+                    key=f"{key_prefix}_fallback_page",
+                )
+                pix = pdf_doc[int(page_num) - 1].get_pixmap(dpi=140)
+                st.image(
+                    pix.tobytes("png"),
+                    caption=f"{filename} — page {int(page_num)} of {page_count}",
+                    alt=f"Rendered page {int(page_num)} of {filename}",
+                    width="stretch",
+                )
+        except Exception as exc:
+            st.error(f"Could not render PDF preview: {exc}", icon=":material/error:")
+
+
+def _render_parsed_preview(doc: dict[str, Any], *, key_prefix: str) -> None:
+    """Render parsed text blocks and extracted tables from SQLite for verification."""
+    pages = doc.get("parsed", {}).get("pages", [])
+    if not pages:
+        capture = doc.get("parsed", {}).get("capture", {})
+        text = str(capture.get("text", ""))
+        st.text_area(
+            "Parsed source text",
+            value=text[:8000] or "(No parsed text stored)",
+            height=520,
+            disabled=True,
+            key=f"{key_prefix}_parsed_capture",
+        )
+        return
+
+    page_numbers = [int(p["page_number"]) for p in pages]
+    if len(page_numbers) > 1:
+        selected_page = st.selectbox(
+            "Parsed page",
+            options=["All (first 5 pages)"] + [str(n) for n in page_numbers],
+            index=0,
+            key=f"{key_prefix}_parsed_page_sel",
+        )
+    else:
+        selected_page = "1"
+
+    target_pages = (
+        pages[:5]
+        if selected_page == "All (first 5 pages)"
+        else [p for p in pages if str(p["page_number"]) == selected_page]
+    )
+
+    preview_lines: list[str] = []
+    tables_found: list[tuple[int, dict[str, Any]]] = []
+    for p in target_pages:
+        preview_lines.append(f"--- Page {p['page_number']} ---")
+        for b in p.get("blocks", [])[:40]:
+            preview_lines.append(b["text"])
+        for t in p.get("tables", []):
+            tables_found.append((int(p["page_number"]), t))
+
+    st.text_area(
+        "Parsed text blocks",
+        value="\n".join(preview_lines) or "(No text blocks parsed)",
+        height=360,
+        disabled=True,
+        key=f"{key_prefix}_parsed_text",
+    )
+
+    if tables_found:
+        st.markdown(f"**Parsed tables ({len(tables_found)})**")
+        for idx, (pnum, tbl) in enumerate(tables_found[:6], start=1):
+            cells = tbl.get("cells", [])
+            if not cells:
+                continue
+            max_r = max(int(c["row_index"]) for c in cells)
+            max_c = max(int(c["column_index"]) for c in cells)
+            grid = [["" for _ in range(max_c + 1)] for _ in range(max_r + 1)]
+            for c in cells:
+                grid[int(c["row_index"])][int(c["column_index"])] = str(c.get("text", ""))
+            st.caption(f"Page {pnum} — Table {idx}")
+            st.dataframe(
+                grid,
+                width="stretch",
+                alt=f"Parsed table {idx} from page {pnum}",
+            )
 
 
 def _render_hitl_queue(db: HarnessDB, project_id: str) -> None:
@@ -42,6 +183,18 @@ def _render_hitl_queue(db: HarnessDB, project_id: str) -> None:
             st.caption(f"Judge theta: {ext.get('theta')} | State: {ext.get('triage_state')}")
             for reason in ext.get("reasons", []):
                 st.warning(reason, icon=":material/flag:")
+
+            show_pdf = st.toggle(
+                "Show source PDF preview",
+                value=False,
+                key=f"hitl_show_pdf_{ext['extraction_id']}",
+            )
+            if show_pdf:
+                src_doc = db.get_document(ext["document_id"])
+                if src_doc:
+                    _render_pdf_viewer(
+                        src_doc, key_prefix=f"hitl_{ext['extraction_id']}", height=500
+                    )
 
             with st.expander("Inspect extracted payload & provenance citations", expanded=False):
                 st.json({"payload": ext["payload"], "provenance": ext["provenance"]})
@@ -132,38 +285,68 @@ def _render_ground_truthing(db: HarnessDB) -> None:
         ]: f"{d['filename']} ({d['category']}){' [Annotated]' if d['document_id'] in existing_gt else ''}"
         for d in docs
     }
-    chosen_id = st.selectbox(
-        "Document to annotate / validate",
-        options=doc_ids,
-        format_func=lambda x: doc_labels[x],
-        key="gt_doc_select",
-    )
+
+    c_sel, c_mode = st.columns([3, 2], vertical_alignment="bottom")
+    with c_sel:
+        chosen_id = st.selectbox(
+            "Document to annotate / validate",
+            options=doc_ids,
+            format_func=lambda x: doc_labels[x],
+            key="gt_doc_select",
+        )
+    with c_mode:
+        preview_layout = st.segmented_control(
+            "Source preview layout",
+            options=["split", "pdf", "parsed"],
+            format_func=lambda m: {
+                "split": "PDF + parsed",
+                "pdf": "PDF only",
+                "parsed": "Parsed text & tables",
+            }[m],
+            default="split",
+            key="gt_preview_layout",
+        )
+
     doc = db.get_document(chosen_id) or next(d for d in docs if d["document_id"] == chosen_id)
     prior = existing_gt.get(chosen_id, {}).get("expected", {})
 
-    c_left, c_right = st.columns([3, 2])
-    with c_left:
-        st.markdown("**Parsed source text & tables preview**")
-        pages = doc["parsed"].get("pages", [])
-        preview_lines = []
-        for p in pages[:3]:
-            preview_lines.append(f"--- Page {p['page_number']} ---")
-            for b in p.get("blocks", [])[:25]:
-                preview_lines.append(b["text"])
-        st.text_area(
-            "Document text excerpt",
-            value="\n".join(preview_lines) or "(No text blocks parsed)",
-            height=320,
-            disabled=True,
-            key=f"gt_preview_{chosen_id}",
-        )
-    with c_right:
+    if preview_layout == "split":
+        col_pdf, col_parsed, col_form = st.columns([2.4, 2.0, 1.6])
+        with col_pdf:
+            st.markdown("**In-browser PDF preview**")
+            _render_pdf_viewer(doc, key_prefix=f"gt_{chosen_id}", height=620)
+        with col_parsed:
+            st.markdown("**Parsed source text & tables**")
+            _render_parsed_preview(doc, key_prefix=f"gt_{chosen_id}")
+    else:
+        col_source, col_form = st.columns([3, 2])
+        with col_source:
+            if preview_layout == "pdf":
+                st.markdown("**In-browser PDF preview**")
+                _render_pdf_viewer(doc, key_prefix=f"gt_{chosen_id}", height=650)
+            else:
+                st.markdown("**Parsed source text & tables**")
+                _render_parsed_preview(doc, key_prefix=f"gt_{chosen_id}")
+
+    with col_form:
+        st.markdown("**Gold ground-truth label**")
+        categories = [
+            "construction_epd",
+            "it_equipment_pcf",
+            "metal_mineral_plastic_glass",
+            "food_beverages",
+            "chemical",
+            "paper_plastic",
+            "textiles",
+            "general_epd",
+        ]
+        default_cat_idx = categories.index(doc["category"]) if doc["category"] in categories else 0
         with st.form(f"gt_form_{chosen_id}"):
             annotator = st.text_input("Annotator", value="victor", key=f"gt_ann_{chosen_id}")
             category = st.selectbox(
                 "Corpus category",
-                options=["construction_epd", "it_equipment_pcf"],
-                index=0 if doc["category"] == "construction_epd" else 1,
+                options=categories,
+                index=default_cat_idx,
                 key=f"gt_cat_{chosen_id}",
             )
             gwp_value = st.text_input(

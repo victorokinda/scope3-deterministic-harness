@@ -31,7 +31,7 @@ extraction = [
   "openai>=1.30,<3",
 ]
 ui = [
-  "streamlit>=1.36,<2",
+  "streamlit[pdf]>=1.36,<2",
 ]
 dev = [
   "hypothesis>=6.100,<7",
