@@ -160,3 +160,25 @@ def test_numeric_claim_citing_wrong_table_cell_is_rejected() -> None:
     )
     with pytest.raises(ValueError, match="does not occur in cited source excerpt"):
         validate_grounding(document, result, profile)
+
+
+def test_word_wrapped_declared_unit_and_cross_page_citation_grounding() -> None:
+    from src.extraction.grounding import _reconcile_raw_decimal, citation_excerpt
+
+    assert _reconcile_raw_decimal("one (1)", Decimal("1")) == Decimal("1")
+    doc = ParsedDocument(
+        document_id="d2",
+        document_sha256="b" * 64,
+        parser_name="test",
+        parser_version="1",
+        configuration={},
+        pages=(
+            ParsedPage(1, "100", "100", 0, (LayoutBlock("p1-b1", "text", "Cover page", 1),)),
+            ParsedPage(
+                2, "100", "100", 0, (LayoutBlock("p2-b1", "text", "GWP-fossil 2,8606 kg CO2e", 2),)
+            ),
+        ),
+    )
+    # Printed page footer mismatch (preferred_page=1, actual PDF page=2) still grounds verbatim number
+    page_no, _ = citation_excerpt(doc, "GWP-fossil: 2.8606 kg CO2e", preferred_page=1)
+    assert page_no == 2

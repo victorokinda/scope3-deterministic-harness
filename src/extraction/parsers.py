@@ -1,5 +1,6 @@
 """Prompt-input preparation and strict profile field selection."""
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -7,7 +8,7 @@ from typing import Any
 from pydantic import Field
 
 # Public aliases preserve the ingestion parser's stable structured contracts.
-from ..ingestion.parsers import (  # noqa: E402
+from ..ingestion.parsers import (
     ParsedDocument,
 )
 from ..models.common import StrictModel
@@ -22,6 +23,13 @@ from ..models.extraction import (
 )
 from .profiles import ExtractionProfile
 from .skills import ClimateSkill
+
+_RELEVANT_PAGE_RE = re.compile(
+    r"\b(gwp|co2|climate\s*change|global\s*warming|declared\s*unit|functional\s*unit|"
+    r"a1[\s\-–—]*a3|upstream|core\s*process|lca\s*results|environmental\s*impact|"
+    r"density|grammage|conversion\s*factor|mass\s*per|kg\s*co2)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -52,9 +60,16 @@ class ExtractionPayload(StrictModel):
 
 
 def _compact_document_for_llm(document: ParsedDocument) -> dict[str, Any]:
-    """Strip bulky coordinate arrays while preserving page/block/table IDs and verbatim text."""
+    """Strip bulky coordinate arrays and filter boilerplate pages on long EPDs (>8 pages)."""
+    filter_pages = len(document.pages) > 8
     pages_compact = []
     for page in document.pages:
+        if filter_pages and page.page_number > 3:
+            page_text = " ".join(
+                [*(b.text for b in page.blocks), *(c.text for t in page.tables for c in t.cells)]
+            )
+            if not _RELEVANT_PAGE_RE.search(page_text):
+                continue
         blocks = [{"block_id": b.block_id, "text": b.text} for b in page.blocks if b.text.strip()]
         tables = []
         for tbl in page.tables:
