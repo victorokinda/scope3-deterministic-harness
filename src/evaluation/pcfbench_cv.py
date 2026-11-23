@@ -218,37 +218,88 @@ def _indicator_bucket(claim: Any) -> str:
     return "OTHER"
 
 
+def _claim_page(claim: Any, citations_by_id: dict[str, Any] | None) -> int:
+    if not citations_by_id:
+        return 0
+    for cid in getattr(claim, "citation_ids", ()) or ():
+        cit = citations_by_id.get(cid)
+        if cit is not None and getattr(cit, "page_number", None) is not None:
+            return int(cit.page_number)
+    return 0
+
+
 def _aggregate_indicator_claims(
     claims: list[Any],
+    citations_by_id: dict[str, Any] | None = None,
 ) -> tuple[Decimal, Any, bool, tuple[str, ...]] | None:
-    """Deterministically resolve cradle-to-gate value for one indicator's claims (no double counting)."""
-    by_bucket: dict[str, Any] = {}
-    for c in claims:
-        if c.value is None:
-            continue
-        b = _module_bucket(c)
-        if b == "OUT_OF_GATE":
-            continue
-        if b not in by_bucket:
-            by_bucket[b] = c
+    """Deterministically resolve cradle-to-gate value for one indicator's claims (no double counting).
 
-    if "A1-A3" in by_bucket:
-        c = by_bucket["A1-A3"]
+    Supports multi-subcolumn Upstream/Core tables (e.g. Food PCR splitting Upstream into
+    Agriculture + Ingredients + Packaging production) on a single table page without
+    double-counting bilingual duplicate pages or A1-A3 subtotals.
+    """
+    valid_claims = [c for c in claims if c.value is not None and _module_bucket(c) != "OUT_OF_GATE"]
+    if not valid_claims:
+        return None
+
+    # Partition by cited PDF page so bilingual duplicate tables (e.g. Italian p11 + English p18)
+    # are never summed together; pick the page with richest cradle-to-gate coverage.
+    by_page: dict[int, list[Any]] = defaultdict(list)
+    for c in valid_claims:
+        by_page[_claim_page(c, citations_by_id)].append(c)
+
+    def _page_score(items: list[Any]) -> tuple[int, int, int]:
+        buckets = {_module_bucket(c) for c in items}
+        has_gate = int("A1-A3" in buckets or bool(buckets & {"A1", "A2", "A3"}))
+        stage_cov = len(buckets & {"A1", "A2", "A3"}) + (2 if "A1-A3" in buckets else 0)
+        distinct_subs = len(
+            {
+                (
+                    _module_bucket(c),
+                    " ".join(str(c.module_raw or c.module_canonical or "").casefold().split()),
+                )
+                for c in items
+                if _module_bucket(c) in {"A1", "A2", "A3"}
+            }
+        )
+        return (has_gate, stage_cov, distinct_subs)
+
+    best_page_claims = max(
+        sorted(by_page.items(), key=lambda kv: kv[0]),
+        key=lambda kv: _page_score(kv[1]),
+    )[1]
+
+    by_bucket_list: dict[str, list[Any]] = defaultdict(list)
+    seen_subkeys: set[tuple[str, str]] = set()
+    for c in best_page_claims:
+        b = _module_bucket(c)
+        sub_label = " ".join(str(c.module_raw or c.module_canonical or "").casefold().split())
+        key = (b, sub_label)
+        if key in seen_subkeys:
+            continue
+        seen_subkeys.add(key)
+        by_bucket_list[b].append(c)
+
+    if "A1-A3" in by_bucket_list:
+        c = by_bucket_list["A1-A3"][0]
         return c.value, c, False, ("A1-A3",)
 
-    parts = [by_bucket[k] for k in ("A1", "A2", "A3") if k in by_bucket]
+    parts: list[Any] = []
+    mods: list[str] = []
+    for k in ("A1", "A2", "A3"):
+        if k in by_bucket_list:
+            parts.extend(by_bucket_list[k])
+            mods.append(k)
     if len(parts) >= 2:
         total = sum((p.value for p in parts), Decimal("0"))
-        mods = tuple(k for k in ("A1", "A2", "A3") if k in by_bucket)
-        return total, parts[0], True, mods
+        return total, parts[0], True, tuple(mods)
 
     if len(parts) == 1:
-        mods = tuple(k for k in ("A1", "A2", "A3") if k in by_bucket)
-        return parts[0].value, parts[0], False, mods
+        return parts[0].value, parts[0], False, tuple(mods)
 
     for fallback in ("OTHER", "TOTAL_ALL_STAGES"):
-        if fallback in by_bucket:
-            c = by_bucket[fallback]
+        if fallback in by_bucket_list:
+            c = by_bucket_list[fallback][0]
             return c.value, c, False, (fallback,)
     return None
 
@@ -257,19 +308,21 @@ def resolve_kgco2e_per_kg(
     extraction: EPDExtractionResult,
     *,
     prefer_indicator: str = "GWP-fossil",
+    fallback_declared_unit: str | None = None,
 ) -> tuple[Decimal | None, str | None, bool, str | None]:
     """Return (kgco2e_per_kg, unit_and_tag, conversion_used, error_reason).
 
-    1. Deterministically aggregates disaggregated cradle-to-gate modules (Upstream+Core or A1+A2+A3)
-       in Python (zero LLM arithmetic).
+    1. Deterministically aggregates disaggregated cradle-to-gate modules (Upstream+Core or A1+A2+A3,
+       including multi-subcolumn Upstream/Core stages) in Python (zero LLM arithmetic).
     2. If unit is already kg CO2e/kg (inline or combined with declared unit 1 kg), returns directly.
-    3. If unit or declared quantity differs (e.g. metric_ton, 1000 kg, or m^2 with bridge),
+    3. If unit or declared quantity differs (e.g. metric_ton, 1000 kg, g CO2e/kg, or m^2 with bridge),
        delegates conversion STRICTLY to src/calculator/engine.py::calculate_line.
     """
     numeric_claims = [c for c in extraction.lifecycle_values if c.value is not None]
     if not numeric_claims:
         return None, None, False, "No numeric lifecycle GWP value extracted"
 
+    citations_by_id = {c.citation_id: c for c in extraction.citations}
     grouped: dict[str, list[Any]] = defaultdict(list)
     for c in numeric_claims:
         grouped[_indicator_bucket(c)].append(c)
@@ -283,7 +336,7 @@ def resolve_kgco2e_per_kg(
     chosen_ind = None
     for ind_name in order:
         if ind_name in grouped:
-            agg = _aggregate_indicator_claims(grouped[ind_name])
+            agg = _aggregate_indicator_claims(grouped[ind_name], citations_by_id=citations_by_id)
             if agg is not None:
                 resolved_agg = agg
                 chosen_ind = ind_name
@@ -302,6 +355,10 @@ def resolve_kgco2e_per_kg(
             unit_str = f"{unit_str}/{du_unit}"
         if du.quantity is not None and du.quantity > 0:
             declared_qty = du.quantity
+    elif "/" not in unit_str and fallback_declared_unit:
+        fb = fallback_declared_unit.strip().casefold()
+        if fb in {"kg", "kilogram", "kilograms"}:
+            unit_str = f"{unit_str}/kg"
 
     tag = f"{unit_str} [{chosen_ind}:{'+'.join(used_mods)}]"
     norm = _normalize_unit_token(unit_str)
@@ -554,14 +611,68 @@ def evaluate_pcfbench_split(
         doc_sha = str(record.get("sha256") or "")
         parser = PyMuPDFParser()
         try:
-            parsed = _parse_with_cache(
-                pdf_path,
-                doc_id=rec_id,
-                doc_sha=doc_sha,
-                cache_dir=parse_cache_dir,
-                parser=parser,
-                cache_lock=cache_lock,
-            )
+            try:
+                parsed = _parse_with_cache(
+                    pdf_path,
+                    doc_id=rec_id,
+                    doc_sha=doc_sha,
+                    cache_dir=parse_cache_dir,
+                    parser=parser,
+                    cache_lock=cache_lock,
+                )
+            except Exception as parse_exc:
+                # Option E: Scanned PDF fallback (when PyMuPDF raises insufficient native text)
+                if (
+                    resolved.provider != "offline"
+                    and client_factory is None
+                    and "insufficient native text" in str(parse_exc).casefold()
+                ):
+                    import pymupdf
+
+                    from ..ingestion.parsers import LayoutBlock, ParsedDocument, ParsedPage
+                    from ..ingestion.pipeline import transcribe_image_tables_with_vlm
+
+                    with pymupdf.open(pdf_path) as raw_pdf:
+                        shell_pages = tuple(
+                            ParsedPage(
+                                page_number=i,
+                                width=str(int(p.rect.width)),
+                                height=str(int(p.rect.height)),
+                                rotation=int(p.rotation),
+                                blocks=(
+                                    LayoutBlock(
+                                        f"p{i}-b1",
+                                        "text",
+                                        (p.get_text("text") or f"Scanned EPD page {i}").strip(),
+                                        i,
+                                    ),
+                                ),
+                            )
+                            for i, p in enumerate(raw_pdf, start=1)
+                        )
+                    shell_doc = ParsedDocument(
+                        document_id=rec_id,
+                        document_sha256=doc_sha,
+                        parser_name="pymupdf_vlm_ocr",
+                        parser_version="1.0",
+                        configuration={},
+                        pages=shell_pages,
+                    )
+                    vlm_tables = transcribe_image_tables_with_vlm(
+                        pdf_path, shell_doc, env_file=env_file, max_pages=4
+                    )
+                    if not vlm_tables:
+                        raise
+                    from dataclasses import replace as dc_replace
+
+                    parsed = dc_replace(shell_doc, derived_tables=vlm_tables)
+                    cache_file = parse_cache_dir / f"{doc_sha or rec_id}.json"
+                    with cache_lock:
+                        tmp = cache_file.with_suffix(".tmp")
+                        tmp.write_text(parsed.to_json(), encoding="utf-8")
+                        tmp.replace(cache_file)
+                else:
+                    raise
             # Option E: Selective VLM table transcription ONLY when text parsing finds 0 numeric GWP tables
             if (
                 resolved.provider != "offline"
@@ -638,11 +749,13 @@ def evaluate_pcfbench_split(
             "Target scope (PCFBench Task 7 / Guide §1): declared cradle-to-gate emissions (raw materials + consumer packaging through manufacturing; exclude distribution packaging, use phase, end-of-life, and Module D). "
             "Extract ONLY cradle-to-gate stage cells (Upstream/A1, A2, Core/A3, or combined A1-A3) "
             "for GWP-fossil and GWP-total (plus GWP-GHG if explicitly shown; omit B/C/D/Downstream/biogenic/luluc rows unless GWP-total is missing). "
+            "If Upstream or Core is split into multiple sub-columns (e.g. Agriculture, Ingredients, Packaging production), extract EVERY sub-column separately using its exact sub-column header as module_raw. "
             "Map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only column as A1-A3). "
             "Keep text_excerpt short and verbatim containing value_raw. Never sum modules or convert units yourself."
         )
         alt_pred_note = None
         conv_used = False
+        fb_unit = str(safe_case.get("quantity_unit") or "") or None
         try:
             ext = extract(
                 parsed,
@@ -653,11 +766,45 @@ def evaluate_pcfbench_split(
                 repair_instruction=target_context,
             )
             pred_val, raw_unit, conv_used, conv_err = resolve_kgco2e_per_kg(
-                ext, prefer_indicator=prefer_ind
+                ext, prefer_indicator=prefer_ind, fallback_declared_unit=fb_unit
             )
+            # Option E retry: if Pass 1 extracted 0 numeric GWP values on a PDF without VLM tables,
+            # transcribe top candidate pages with VLM and retry extraction once.
+            if (
+                pred_val is None
+                and conv_err == "No numeric lifecycle GWP value extracted"
+                and resolved.provider != "offline"
+                and client_factory is None
+                and not parsed.derived_tables
+            ):
+                from dataclasses import replace as dc_replace
+
+                from ..ingestion.pipeline import transcribe_image_tables_with_vlm
+
+                vlm_tables = transcribe_image_tables_with_vlm(pdf_path, parsed, env_file=env_file)
+                if vlm_tables:
+                    parsed = dc_replace(parsed, derived_tables=vlm_tables)
+                    cache_file = parse_cache_dir / f"{doc_sha or rec_id}.json"
+                    with cache_lock:
+                        tmp = cache_file.with_suffix(".tmp")
+                        tmp.write_text(parsed.to_json(), encoding="utf-8")
+                        tmp.replace(cache_file)
+                    ext = extract(
+                        parsed,
+                        profile,
+                        skill,
+                        mcfg,
+                        client=client,
+                        repair_instruction=target_context,
+                    )
+                    pred_val, raw_unit, conv_used, conv_err = resolve_kgco2e_per_kg(
+                        ext, prefer_indicator=prefer_ind, fallback_declared_unit=fb_unit
+                    )
             # Also compute alternate indicator (GWP-total vs GWP-fossil) for CV diagnostics only
             other_ind = "GWP-total" if prefer_ind == "GWP-fossil" else "GWP-fossil"
-            alt_val, alt_unit, _, alt_err = resolve_kgco2e_per_kg(ext, prefer_indicator=other_ind)
+            alt_val, alt_unit, _, alt_err = resolve_kgco2e_per_kg(
+                ext, prefer_indicator=other_ind, fallback_declared_unit=fb_unit
+            )
             if alt_err is None and alt_val is not None:
                 alt_pred_note = f"{alt_val} ({alt_unit})"
 

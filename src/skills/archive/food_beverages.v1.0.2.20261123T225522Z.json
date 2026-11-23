@@ -1,0 +1,68 @@
+{
+  "supported_categories": [
+    "construction_epd",
+    "food_beverages"
+  ],
+  "supported_methods": [
+    "ISO 14025",
+    "PCR Food & Beverages",
+    "EN 15804",
+    "GHG Protocol Scope 3 & LSR"
+  ],
+  "standard_versions": [
+    "ISO 14025 as reported",
+    "Environdec PCR as reported",
+    "IES GPI 5 as reported"
+  ],
+  "terminology_rules": [
+    "retain functional or declared unit and PCR edition verbatim (1 kg edible product, 1 kg packaged product, 1 L, 1 pack)",
+    "distinguish packaged product weight vs net edible food weight and extract documented unit/packaging mass or density verbatim",
+    "preserve raw numeric strings verbatim (including European comma decimals and scientific notation) and ensure value_raw appears verbatim in text_excerpt"
+  ],
+  "indicator_rules": [
+    "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
+    "retain non-CO2 agricultural emissions (biogenic CH4, N2O) and LULUC rows distinctly; never approximate GWP-GHG by subtracting full GWP-biogenic",
+    "preserve explicit MND/INA/MNR entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "match exact SKU, flavor, fat content, or packaging size requested",
+    "keep Upstream and Core stages strictly separate from Downstream, retail/distribution, cooking scenarios (e.g. Without cooking vs With cooking), and end-of-life packaging",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded",
+    "include consumer packaging (product container) when in cradle-to-gate scope; exclude distribution packaging (pallets/shrink-wrap), use phase, and end-of-life"
+  ],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "INDICATOR_UNCLEAR",
+    "BOUNDARY_UNCLEAR",
+    "UNIT_UNPARSEABLE"
+  ],
+  "examples": [
+    "fresh produce or meat EPD declaring 1 kg unpackaged or 1 kg packaged must retain exact declared unit, cooking scenario, and Upstream/Core/Downstream/Total rows verbatim"
+  ],
+  "prohibited_inferences": [
+    "sum upstream and core modules in-model",
+    "convert liters or packs to kg without documented density or net mass evidence",
+    "drop negative biogenic signs or approximate GWP-GHG by subtracting full GWP-biogenic"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "clean-a1-a3"
+  ],
+  "skill_id": "food_beverages",
+  "version": "1.0.2"
+}

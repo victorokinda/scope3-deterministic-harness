@@ -37,7 +37,8 @@
     "match exact SKU, flavor, fat content, or packaging size requested",
     "keep Upstream and Core stages strictly separate from Downstream, retail/distribution, cooking scenarios (e.g. Without cooking vs With cooking), and end-of-life packaging",
     "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded",
-    "include consumer packaging (product container) when in cradle-to-gate scope; exclude distribution packaging (pallets/shrink-wrap), use phase, and end-of-life"
+    "include consumer packaging (product container) when in cradle-to-gate scope; exclude distribution packaging (pallets/shrink-wrap), use phase, and end-of-life",
+    "when Upstream or Core is split into multiple sub-columns (e.g. Agriculture/Raw materials, Ingredients production, Packaging production, Manufacturing/Slaughterhouse), extract EVERY cradle-to-gate sub-column as a separate LifecycleClaim using its exact sub-column header in module_raw (module_canonical='A1' for Upstream sub-columns, 'A3' for Core sub-columns)—never omit consumer packaging or ingredients sub-columns"
   ],
   "abstentions": [
     "AMBIGUOUS_VARIANT",
@@ -64,5 +65,5 @@
     "clean-a1-a3"
   ],
   "skill_id": "food_beverages",
-  "version": "1.0.2"
+  "version": "1.0.3"
 }

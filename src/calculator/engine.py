@@ -47,7 +47,7 @@ def _factor_for(
     canonical_denominator = map_unit(canonical_denominator_raw.strip())
     source_numerator = map_unit(source_numerator_raw.strip())
     source_denominator = map_unit(source_denominator_raw.strip())
-    if canonical_numerator.canonical not in {"kg_CO2e", "metric_ton_CO2e"}:
+    if canonical_numerator.canonical not in {"g_CO2e", "kg_CO2e", "metric_ton_CO2e"}:
         raise calculation_error(
             ExceptionCode.ERR_UNIT_INCOMPATIBLE,
             "Factor numerator is not a supported CO2e unit.",

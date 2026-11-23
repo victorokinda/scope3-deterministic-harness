@@ -60,7 +60,7 @@ class InstructorOpenAIClient:
         except ImportError as exc:
             raise RuntimeError("install the extraction extra to use the OpenAI provider") from exc
         api_key = config.api_key.get_secret_value() if config.api_key else "local-endpoint-no-key"
-        raw = OpenAI(api_key=api_key, base_url=config.endpoint, timeout=90.0)
+        raw = OpenAI(api_key=api_key, base_url=config.endpoint, timeout=120.0)
         self.client = instructor.from_openai(raw)
         self.config = config
 

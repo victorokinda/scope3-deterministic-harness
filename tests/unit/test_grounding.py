@@ -166,6 +166,9 @@ def test_word_wrapped_declared_unit_and_cross_page_citation_grounding() -> None:
     from src.extraction.grounding import _reconcile_raw_decimal, citation_excerpt
 
     assert _reconcile_raw_decimal("one (1)", Decimal("1")) == Decimal("1")
+    assert _reconcile_raw_decimal("One", Decimal("1")) == Decimal("1")
+    assert _reconcile_raw_decimal("one", Decimal("1")) == Decimal("1")
+    assert _reconcile_raw_decimal("3.83E\u201002", Decimal("0.0383")) == Decimal("0.0383")
     doc = ParsedDocument(
         document_id="d2",
         document_sha256="b" * 64,

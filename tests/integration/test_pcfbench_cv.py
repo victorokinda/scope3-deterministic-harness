@@ -529,4 +529,177 @@ def test_module_raw_precedence_and_auxiliary_claim_quarantine() -> None:
     assert err is None
     assert val == Decimal("1.0504")
     assert "A1+A3" in (tag or "")
+
+
+def test_multi_subcolumn_upstream_sum_and_gram_co2e_conversion() -> None:
+    """Food PCR multi-subcolumn Upstream (e.g. Agriculture + Packaging) sums without bilingual duplication; g CO2 eq./kg converts cleanly."""
+    from src.evaluation.pcfbench_cv import resolve_kgco2e_per_kg
+    from src.extraction.client import MockExtractionClient, extract
+    from src.extraction.profiles import ExtractionProfile
+    from src.ingestion.parsers import LayoutBlock, ParsedDocument, ParsedPage
+    from src.models.config import ModelConfig
+
+    doc_sha = "f" * 64
+    doc = ParsedDocument(
+        document_id="epd-food-subcols",
+        document_sha256=doc_sha,
+        parser_name="test",
+        parser_version="1",
+        configuration={},
+        pages=(
+            ParsedPage(
+                11,
+                "100",
+                "100",
+                0,
+                (
+                    LayoutBlock(
+                        "p11-b1",
+                        "text",
+                        "GWP Fossile: Grano 0.223 Ingredienti 1.399 Imballaggio 0.480 Core 0.283 kg CO2e/kg",
+                        11,
+                    ),
+                ),
+            ),
+            ParsedPage(
+                18,
+                "100",
+                "100",
+                0,
+                (
+                    LayoutBlock(
+                        "p18-b1",
+                        "text",
+                        "GWP Fossil: Wheat 0.223 Ingredients 1.399 Packaging 0.480 Croissant 0.283 kg CO2e/kg",
+                        18,
+                    ),
+                ),
+            ),
+        ),
+    )
+    payload = {
+        "report_title": "Bilingual Food EPD",
+        "declared_units": [],
+        "lifecycle_values": [
+            # Italian p11 duplicate (should NOT be double-counted with English p18!)
+            {
+                "value_id": "it1",
+                "indicator_raw": "GWP Fossile",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Upstream - Grano",
+                "module_canonical": "A1",
+                "value_raw": "0.223",
+                "value": "0.223",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "citation_ids": ["c11"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+            # English p18 full 4 sub-columns
+            {
+                "value_id": "en1",
+                "indicator_raw": "GWP Fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Upstream - Wheat",
+                "module_canonical": "A1",
+                "value_raw": "0.223",
+                "value": "0.223",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "citation_ids": ["c18"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+            {
+                "value_id": "en2",
+                "indicator_raw": "GWP Fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Upstream - Ingredients",
+                "module_canonical": "A1",
+                "value_raw": "1.399",
+                "value": "1.399",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "citation_ids": ["c18"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+            {
+                "value_id": "en3",
+                "indicator_raw": "GWP Fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Upstream - Packaging",
+                "module_canonical": "A1",
+                "value_raw": "0.480",
+                "value": "0.480",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "citation_ids": ["c18"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+            {
+                "value_id": "en4",
+                "indicator_raw": "GWP Fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Core - Croissant",
+                "module_canonical": "A3",
+                "value_raw": "0.283",
+                "value": "0.283",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "citation_ids": ["c18"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+        ],
+        "citations": [
+            {
+                "citation_id": "c11",
+                "document_id": "epd-food-subcols",
+                "document_sha256": doc_sha,
+                "source_artifact_id": "art-1",
+                "page_number": 11,
+                "element_id": "p11-b1",
+                "text_excerpt": "GWP Fossile: Grano 0.223 Ingredienti 1.399 Imballaggio 0.480 Core 0.283 kg CO2e/kg",
+            },
+            {
+                "citation_id": "c18",
+                "document_id": "epd-food-subcols",
+                "document_sha256": doc_sha,
+                "source_artifact_id": "art-1",
+                "page_number": 18,
+                "element_id": "p18-b1",
+                "text_excerpt": "GWP Fossil: Wheat 0.223 Ingredients 1.399 Packaging 0.480 Croissant 0.283 kg CO2e/kg",
+            },
+        ],
+    }
+    skill = select_skill_by_id("food_beverages")
+    profile = ExtractionProfile(
+        profile_id="p",
+        version="1.0.0",
+        purpose="test",
+        requested_fields=("report_title", "declared_units", "lifecycle_values"),
+        decimal_separator=".",
+        thousands_separator=",",
+    )
+    ext = extract(
+        doc,
+        profile,
+        skill,
+        ModelConfig(provider="mock", model_id="m", model_version="1"),
+        client=MockExtractionClient(payload),
+    )
+    # Also verifies fallback_declared_unit="kilogram" resolves bare kg_CO2e -> kg_CO2e/kg
+    val, tag, conv_used, err = resolve_kgco2e_per_kg(
+        ext, prefer_indicator="GWP-fossil", fallback_declared_unit="kilogram"
+    )
+    assert err is None
+    assert val == Decimal("2.385")
+
+    # Verify g CO2 eq./kg deterministic conversion in calculator
+    from src.calculator.units import convert_activity
+
+    assert convert_activity(Decimal("886"), "g CO2 eq.", "kg_CO2e") == Decimal("0.886")
     assert "A1+A3" in (tag or "")

@@ -11,7 +11,15 @@ from .profiles import ExtractionProfile
 def parse_reported_decimal(
     raw: str, *, decimal_separator: str | None = None, thousands_separator: str | None = None
 ) -> Decimal:
-    text = raw.strip().replace("−", "-").replace("–", "-")
+    text = (
+        raw.strip()
+        .replace("\u2212", "-")
+        .replace("\u2010", "-")
+        .replace("\u2011", "-")
+        .replace("\u2012", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+    )
     if not text:
         raise ValueError("empty numeric notation")
     if decimal_separator is None:
@@ -42,6 +50,18 @@ def parse_reported_decimal(
 _NON_NUMERIC_DECLARATIONS = frozenset({"MND", "INA", "MNR", "ND", "N/A", "NA", "-", "—", "NONE"})
 _LEADING_NUMBER_RE = re.compile(r"^\s*([+-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?)")
 _EMBEDDED_NUMBER_RE = re.compile(r"[+-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?")
+_NUMBER_WORDS: dict[str, Decimal] = {
+    "one": Decimal("1"),
+    "uno": Decimal("1"),
+    "una": Decimal("1"),
+    "un": Decimal("1"),
+    "une": Decimal("1"),
+    "eins": Decimal("1"),
+    "two": Decimal("2"),
+    "ten": Decimal("10"),
+    "hundred": Decimal("100"),
+    "thousand": Decimal("1000"),
+}
 
 
 def _reconcile_raw_decimal(
@@ -52,13 +72,25 @@ def _reconcile_raw_decimal(
     thousands_separator: str | None = None,
 ) -> Decimal:
     """Parse raw numeric string; handles US/EU decimals, scientific notation, and unit/word wrappers."""
-    candidates = [raw.strip()]
-    lead = _LEADING_NUMBER_RE.match(raw)
+    cleaned = (
+        raw.strip()
+        .replace("\u2212", "-")
+        .replace("\u2010", "-")
+        .replace("\u2011", "-")
+        .replace("\u2012", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+    )
+    word_val = _NUMBER_WORDS.get(cleaned.casefold())
+    if word_val is not None and (expected is None or word_val == expected):
+        return word_val
+    candidates = [cleaned]
+    lead = _LEADING_NUMBER_RE.match(cleaned)
     if lead and lead.group(1) not in candidates:
         candidates.append(lead.group(1))
     # Support word-wrapped declared quantities like "one (1)" or "per 1 kg"
     if expected is not None:
-        for tok in _EMBEDDED_NUMBER_RE.findall(raw):
+        for tok in _EMBEDDED_NUMBER_RE.findall(cleaned):
             if tok not in candidates:
                 candidates.append(tok)
 

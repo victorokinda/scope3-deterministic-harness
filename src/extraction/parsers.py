@@ -77,7 +77,7 @@ def _norm_ws(text: str) -> str:
 
 
 def _table_to_markdown(tbl: Any) -> str:
-    """Serialize a LayoutTable into a compact pipe-delimited Markdown table."""
+    """Serialize a LayoutTable into a compact pipe-delimited Markdown table preserving headers."""
     rows_map: dict[int, list[tuple[int, str]]] = {}
     for cell in tbl.cells:
         clean = _norm_ws(cell.text).replace("|", "/")
@@ -85,7 +85,15 @@ def _table_to_markdown(tbl: Any) -> str:
     if not rows_map:
         return ""
     lines: list[str] = []
-    for row_idx in sorted(rows_map):
+    sorted_row_ids = sorted(rows_map)
+    first_row_cols = [
+        txt for _, txt in sorted(rows_map[sorted_row_ids[0]], key=lambda item: item[0])
+    ]
+    for hrow in getattr(tbl, "header_rows", ()) or ():
+        h_clean = [_norm_ws(str(x)).replace("|", "/") for x in hrow]
+        if any(h_clean) and h_clean != first_row_cols:
+            lines.append("| " + " | ".join(h_clean) + " |")
+    for row_idx in sorted_row_ids:
         cols = [txt for _, txt in sorted(rows_map[row_idx], key=lambda item: item[0])]
         if any(cols):
             lines.append("| " + " | ".join(cols) + " |")

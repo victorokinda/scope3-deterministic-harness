@@ -75,10 +75,21 @@ ALIASES: dict[str, str] = {
     "linear foot cable": "linear_foot",
     "kwh": "kWh",
     "kWh": "kWh",
+    "g_co2e": "g_CO2e",
+    "g co2e": "g_CO2e",
+    "g co2 eq": "g_CO2e",
+    "g co2 eq.": "g_CO2e",
+    "g_CO2e": "g_CO2e",
     "kg_co2e": "kg_CO2e",
     "kg CO2e": "kg_CO2e",
+    "kg co2e": "kg_CO2e",
+    "kg co2 eq": "kg_CO2e",
+    "kg co2 eq.": "kg_CO2e",
     "metric_ton_co2e": "metric_ton_CO2e",
     "t CO2e": "metric_ton_CO2e",
+    "t co2e": "metric_ton_CO2e",
+    "t co2 eq": "metric_ton_CO2e",
+    "t co2 eq.": "metric_ton_CO2e",
 }
 
 
@@ -121,6 +132,7 @@ def _pint_registry() -> Any:
         "linear_meter = meter",
         "linear_foot = 0.3048 * meter",
         "kWh = [energy]",
+        "g_CO2e = 0.001 * kg_CO2e",
         "kg_CO2e = kg",
         "metric_ton_CO2e = 1000 * kg_CO2e",
     )
@@ -163,14 +175,17 @@ def convert_activity(value: Decimal, source: str, target: str) -> Decimal:
             "board_foot": Decimal("0.002359737216"),
         },
         {"linear_meter": Decimal(1), "linear_foot": Decimal("0.3048")},
+        {
+            "g_CO2e": Decimal("0.001"),
+            "kg_CO2e": Decimal(1),
+            "metric_ton_CO2e": Decimal(1000),
+        },
     )
     for table in dimension_tables:
         if source_map.canonical in table and target_map.canonical in table:
             with localcontext() as context:
                 context.prec = DECIMAL_PRECISION
                 return value * table[source_map.canonical] / table[target_map.canonical]
-    if {source_map.canonical, target_map.canonical} == {"kg_CO2e", "metric_ton_CO2e"}:
-        return value / Decimal(1000) if source_map.canonical == "kg_CO2e" else value * Decimal(1000)
     raise calculation_error(
         ExceptionCode.ERR_UNIT_INCOMPATIBLE,
         f"Incompatible units: {source} to {target}.",
