@@ -19,7 +19,7 @@
   ],
   "indicator_rules": [
     "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
-    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG rows separately across all declared stages (Upstream/A1, A2, Core/A3, A1-A3, Downstream, Total, Module D)",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
     "keep biogenic natural-fiber and packaging carbon uptake/emissions strictly separate from GWP-fossil with signs preserved",
     "preserve explicit MND/INA/MNR entries without zero-coercion"
   ],
@@ -33,7 +33,8 @@
   ],
   "variant_scenario_rules": [
     "match exact yarn/fiber composition and color/finish variant requested",
-    "keep A1-A3 (Upstream/Core) separate from Downstream use/washing/end-of-life, Total, and Module D"
+    "keep A1-A3 (Upstream/Core) separate from Downstream use/washing/end-of-life, Total, and Module D",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded"
   ],
   "abstentions": [
     "AMBIGUOUS_VARIANT",
@@ -60,5 +61,5 @@
     "density-grammage-bridge"
   ],
   "skill_id": "textiles",
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

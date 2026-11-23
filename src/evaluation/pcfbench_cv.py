@@ -138,43 +138,68 @@ def _normalize_unit_token(unit_str: str) -> str:
     return unit_str.strip().replace(" ", "").casefold()
 
 
-def _module_bucket(claim: Any) -> str:
-    """Classify a LifecycleClaim's module into cradle-to-gate buckets without LLM arithmetic."""
-    raw = f"{claim.module_canonical} {claim.module_raw}".casefold().strip()
+def _classify_module_text(text: str) -> str | None:
+    raw = text.casefold().strip()
+    if not raw:
+        return None
     compact = raw.replace("–", "-").replace("—", "-").replace(" ", "")
     if any(
         k in compact
         for k in ("a1-a3", "a1-3", "a1a2a3", "cradle-to-gate", "cradletogate", "upstream+core")
     ):
         return "A1-A3"
-    if "downstream" in raw or any(
-        tok in compact
-        for tok in (
-            "a4",
-            "a5",
-            "b1",
-            "b2",
-            "b3",
-            "b4",
-            "b5",
-            "b6",
-            "b7",
-            "c1",
-            "c2",
-            "c3",
-            "c4",
-            "moduled",
+    if (
+        "downstream" in raw
+        or compact == "d"
+        or any(
+            tok in compact
+            for tok in (
+                "a4",
+                "a5",
+                "b1",
+                "b2",
+                "b3",
+                "b4",
+                "b5",
+                "b6",
+                "b7",
+                "c1",
+                "c2",
+                "c3",
+                "c4",
+                "moduled",
+            )
         )
     ):
         return "OUT_OF_GATE"
     if "total" in raw and ("a1" not in compact and "core" not in raw and "upstream" not in raw):
         return "TOTAL_ALL_STAGES"
-    if "upstream" in raw or compact == "a1" or raw.startswith("a1 "):
+    has_up = "upstream" in raw or compact == "a1" or raw.startswith(("a1 ", "a1:", "a1-", "a1_"))
+    has_a2 = compact == "a2" or raw.startswith(("a2 ", "a2:", "a2-", "a2_"))
+    has_core = "core" in raw or compact == "a3" or raw.startswith(("a3 ", "a3:", "a3-", "a3_"))
+    if has_up and has_core:
+        return "A1-A3"
+    if has_up:
         return "A1"
-    if compact == "a2" or raw.startswith("a2 "):
+    if has_a2:
         return "A2"
-    if "core" in raw or compact == "a3" or raw.startswith("a3 "):
+    if has_core:
         return "A3"
+    return None
+
+
+def _module_bucket(claim: Any) -> str:
+    """Classify a LifecycleClaim's module into cradle-to-gate buckets using module_raw first.
+
+    Checking module_raw before module_canonical prevents LLM mislabeling of a single
+    'Upstream' or 'Core' column as 'A1-A3' from suppressing deterministic A1+A3 summation.
+    """
+    from_raw = _classify_module_text(str(claim.module_raw or ""))
+    if from_raw is not None:
+        return from_raw
+    from_canon = _classify_module_text(str(claim.module_canonical or ""))
+    if from_canon is not None:
+        return from_canon
     return "OTHER"
 
 
@@ -581,11 +606,16 @@ def evaluate_pcfbench_split(
             client = None
             mcfg = resolved.to_model_config()
 
+        desc_snippet = " ".join(str(safe_case.get("description") or "").split())[:220]
         target_context = (
             f"Target product: {safe_case.get('product_name') or 'as reported'}. "
-            f"Target unit requested: {safe_case.get('quantity_unit') or 'kilogram'}. "
-            "Extract ALL cradle-to-gate stage cells separately (Upstream/A1, A2, Core/A3, or combined A1-A3) "
-            "for BOTH GWP-fossil and GWP-total when present—never sum modules or convert units yourself."
+            + (f"Product context: {desc_snippet}. " if desc_snippet else "")
+            + f"Target unit: {safe_case.get('quantity_unit') or 'kilogram'}. "
+            "Target scope (PCFBench Task 7 / Guide §1): declared cradle-to-gate emissions (raw materials + consumer packaging through manufacturing; exclude distribution packaging, use phase, end-of-life, and Module D). "
+            "Extract ONLY cradle-to-gate stage cells (Upstream/A1, A2, Core/A3, or combined A1-A3) "
+            "for GWP-fossil and GWP-total (plus GWP-GHG if explicitly shown; omit B/C/D/Downstream/biogenic/luluc rows unless GWP-total is missing). "
+            "Map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only column as A1-A3). "
+            "Keep text_excerpt short and verbatim containing value_raw. Never sum modules or convert units yourself."
         )
         alt_pred_note = None
         conv_used = False

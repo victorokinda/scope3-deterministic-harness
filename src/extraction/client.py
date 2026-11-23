@@ -142,13 +142,16 @@ def extract(
         else:
             norm_citations.append(cit)
     selected["citations"] = norm_citations
-    # Quarantine any conversion_properties where the LLM performed unauthorized unit conversion
-    # (e.g. raw='1.10' g/cm3 converted to value=1100 kg/m3) into uncertainties rather than
-    # silently trusting it or discarding valid grounded lifecycle_values.
-    from .grounding import _reconcile_raw_decimal
+    # Quarantine ungrounded auxiliary citations/claims and mismatched conversion_properties into
+    # uncertainties rather than letting a single paraphrased non-target citation discard valid
+    # grounded GWP claims. Strict validate_grounding() still runs as the final invariant gate.
+    from ..models.extraction import LifecycleClaim, SourceCitation
+    from .grounding import _reconcile_raw_decimal, citation_excerpt, verify_numeric_evidence
 
-    clean_props = []
     extra_uncertainties = list(selected.get("uncertainties", []))
+
+    # 1. Quarantine any conversion_properties with unauthorized in-model unit conversions
+    clean_props = []
     for prop in selected.get("conversion_properties", []):
         if isinstance(prop, dict) and prop.get("value") is not None and prop.get("value_raw"):
             try:
@@ -176,6 +179,95 @@ def extract(
                 continue
         clean_props.append(prop)
     selected["conversion_properties"] = clean_props
+
+    # 2. Quarantine ungrounded auxiliary citations & claims ONLY when at least one valid grounded
+    #    lifecycle claim survives (if zero survive, preserve originals so validate_grounding raises).
+    valid_citations_raw: list[Any] = []
+    valid_citations_map: dict[str, SourceCitation] = {}
+    bad_citation_ids: set[str] = set()
+    for cit in selected.get("citations", []):
+        if not isinstance(cit, dict):
+            valid_citations_raw.append(cit)
+            continue
+        try:
+            cit_obj = SourceCitation.model_validate(cit)
+            citation_excerpt(
+                document,
+                cit_obj.text_excerpt,
+                preferred_page=cit_obj.page_number,
+                preferred_element_id=cit_obj.element_id,
+            )
+            valid_citations_raw.append(cit)
+            valid_citations_map[cit_obj.citation_id] = cit_obj
+        except Exception:
+            cid = str(cit.get("citation_id") or "")
+            if cid:
+                bad_citation_ids.add(cid)
+
+    orig_lifecycle = list(selected.get("lifecycle_values", []))
+    clean_lifecycle: list[Any] = []
+    quarantined_lc_notes: list[dict[str, Any]] = []
+    for lc in orig_lifecycle:
+        if not isinstance(lc, dict):
+            clean_lifecycle.append(lc)
+            continue
+        try:
+            lc_obj = LifecycleClaim.model_validate(lc)
+            verify_numeric_evidence(
+                lc_obj,
+                valid_citations_map,
+                decimal_separator=profile.decimal_separator,
+                thousands_separator=profile.thousands_separator,
+            )
+            clean_lifecycle.append(lc)
+        except Exception as exc:
+            quarantined_lc_notes.append(
+                {
+                    "code": "LIFECYCLE_CLAIM_QUARANTINED",
+                    "severity": "medium",
+                    "message": (
+                        f"Quarantined ungrounded lifecycle claim {lc.get('value_id')} "
+                        f"({lc.get('indicator_raw')}/{lc.get('module_raw')}): {exc}"
+                    ),
+                    "affected_field_paths": ["/lifecycle_values"],
+                    "citation_ids": [
+                        cid for cid in lc.get("citation_ids", []) if cid in valid_citations_map
+                    ],
+                }
+            )
+
+    if (clean_lifecycle or not orig_lifecycle) and (bad_citation_ids or quarantined_lc_notes):
+        selected["citations"] = valid_citations_raw
+        selected["lifecycle_values"] = clean_lifecycle
+        # Also filter conversion_properties & declared_units referencing quarantined citations
+        selected["conversion_properties"] = [
+            p
+            for p in selected.get("conversion_properties", [])
+            if not isinstance(p, dict)
+            or not p.get("citation_ids")
+            or any(cid in valid_citations_map for cid in p.get("citation_ids", []))
+        ]
+        clean_units = [
+            u
+            for u in selected.get("declared_units", [])
+            if not isinstance(u, dict)
+            or not u.get("citation_ids")
+            or any(cid in valid_citations_map for cid in u.get("citation_ids", []))
+        ]
+        if clean_units or not selected.get("declared_units"):
+            selected["declared_units"] = clean_units
+        for cid in sorted(bad_citation_ids):
+            extra_uncertainties.append(
+                {
+                    "code": "CITATION_QUARANTINED",
+                    "severity": "low",
+                    "message": f"Quarantined ungrounded auxiliary citation {cid}",
+                    "affected_field_paths": ["/citations"],
+                    "citation_ids": [],
+                }
+            )
+        extra_uncertainties.extend(quarantined_lc_notes)
+
     selected["uncertainties"] = extra_uncertainties
 
     result = EPDExtractionResult.model_validate(

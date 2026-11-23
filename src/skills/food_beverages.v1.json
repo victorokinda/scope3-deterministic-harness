@@ -21,7 +21,7 @@
   ],
   "indicator_rules": [
     "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
-    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG rows separately for all declared stages (Upstream, Core, Downstream, Total) with signed values preserved",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
     "retain non-CO2 agricultural emissions (biogenic CH4, N2O) and LULUC rows distinctly; never approximate GWP-GHG by subtracting full GWP-biogenic",
     "preserve explicit MND/INA/MNR entries without zero-coercion"
   ],
@@ -35,7 +35,9 @@
   ],
   "variant_scenario_rules": [
     "match exact SKU, flavor, fat content, or packaging size requested",
-    "keep Upstream and Core stages strictly separate from Downstream, retail/distribution, cooking scenarios (e.g. Without cooking vs With cooking), and end-of-life packaging"
+    "keep Upstream and Core stages strictly separate from Downstream, retail/distribution, cooking scenarios (e.g. Without cooking vs With cooking), and end-of-life packaging",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded",
+    "include consumer packaging (product container) when in cradle-to-gate scope; exclude distribution packaging (pallets/shrink-wrap), use phase, and end-of-life"
   ],
   "abstentions": [
     "AMBIGUOUS_VARIANT",
@@ -62,5 +64,5 @@
     "clean-a1-a3"
   ],
   "skill_id": "food_beverages",
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

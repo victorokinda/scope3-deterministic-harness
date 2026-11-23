@@ -1,0 +1,64 @@
+{
+  "supported_categories": [
+    "construction_epd",
+    "textiles"
+  ],
+  "supported_methods": [
+    "EN 15804",
+    "ISO 14025",
+    "Environdec PCR Textiles"
+  ],
+  "standard_versions": [
+    "EN 15804+A2",
+    "ISO 14025 as reported"
+  ],
+  "terminology_rules": [
+    "retain declared unit and PCR edition verbatim (1 kg fabric, 1 m2 textile, 1 garment)",
+    "extract documented areal weight (g/m2 or kg/m2) or garment mass verbatim as conversion_properties when declared unit is not kg",
+    "preserve raw numeric strings verbatim and ensure value_raw appears verbatim in text_excerpt"
+  ],
+  "indicator_rules": [
+    "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
+    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG rows separately across all declared stages (Upstream/A1, A2, Core/A3, A1-A3, Downstream, Total, Module D)",
+    "keep biogenic natural-fiber and packaging carbon uptake/emissions strictly separate from GWP-fossil with signs preserved",
+    "preserve explicit MND/INA/MNR entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "match exact yarn/fiber composition and color/finish variant requested",
+    "keep A1-A3 (Upstream/Core) separate from Downstream use/washing/end-of-life, Total, and Module D"
+  ],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "INDICATOR_UNCLEAR",
+    "UNIT_UNPARSEABLE"
+  ],
+  "examples": [
+    "carpet or fabric declared per 1 m2 must also capture total mass per m2 as a conversion property"
+  ],
+  "prohibited_inferences": [
+    "sum modules in-model",
+    "convert m2 or garments to kg in-model",
+    "drop negative biogenic signs or merge Module D into A-C"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "clean-a1-a3",
+    "density-grammage-bridge"
+  ],
+  "skill_id": "textiles",
+  "version": "1.0.1"
+}

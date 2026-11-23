@@ -382,4 +382,146 @@ def test_deterministic_upstream_plus_core_aggregation_and_quarantined_conversion
     assert err is None
     assert conv_used is True
     assert val == Decimal("3.306")
+
+
+def test_module_raw_precedence_and_auxiliary_claim_quarantine() -> None:
+    """Upstream/Core mislabeled as A1-A3 still sums A1+A3; bad auxiliary citation is quarantined."""
+    from src.evaluation.pcfbench_cv import resolve_kgco2e_per_kg
+    from src.extraction.client import MockExtractionClient, extract
+    from src.extraction.profiles import ExtractionProfile
+    from src.ingestion.parsers import LayoutBlock, ParsedDocument, ParsedPage
+    from src.models.config import ModelConfig
+
+    doc_sha = "c" * 64
+    doc = ParsedDocument(
+        document_id="epd-mislabeled",
+        document_sha256=doc_sha,
+        parser_name="test",
+        parser_version="1",
+        configuration={},
+        pages=(
+            ParsedPage(
+                1,
+                "100",
+                "100",
+                0,
+                (
+                    LayoutBlock(
+                        "p1-b1",
+                        "text",
+                        "Declared unit: 1 kg. GWP-fossil Upstream: 1.02 Core: 0.0304 kg CO2e.",
+                        1,
+                    ),
+                ),
+            ),
+        ),
+    )
+    payload = {
+        "report_title": "Mislabeled Module + Bad Aux Citation EPD",
+        "declared_units": [
+            {
+                "raw_text": "1 kg",
+                "canonical_unit": "kg",
+                "quantity_raw": "1",
+                "quantity": "1",
+                "unit_mapping_status": "mapped",
+                "functional_or_declared": "declared",
+                "citation_ids": ["c1"],
+                "epistemic_status": "reported",
+            }
+        ],
+        "lifecycle_values": [
+            {
+                "value_id": "v1",
+                "indicator_raw": "GWP-fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Upstream",
+                "module_canonical": "A1-A3",  # Deliberately mislabeled by LLM
+                "value_raw": "1.02",
+                "value": "1.02",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "product_variant_id": "var1",
+                "scenario_id": "scen1",
+                "citation_ids": ["c1"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+            {
+                "value_id": "v2",
+                "indicator_raw": "GWP-fossil",
+                "indicator_canonical": "GWP-fossil",
+                "module_raw": "Core",
+                "module_canonical": "A1-A3",  # Deliberately mislabeled by LLM
+                "value_raw": "0.0304",
+                "value": "0.0304",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "product_variant_id": "var1",
+                "scenario_id": "scen1",
+                "citation_ids": ["c1"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+            {
+                "value_id": "v_aux_bad",
+                "indicator_raw": "GWP-biogenic",
+                "indicator_canonical": "GWP-biogenic",
+                "module_raw": "Module D",
+                "module_canonical": "D",
+                "value_raw": "-0.999",
+                "value": "-0.999",
+                "unit_raw": "kg CO2e",
+                "unit_canonical": "kg_CO2e",
+                "product_variant_id": "var1",
+                "scenario_id": "scen1",
+                "citation_ids": ["c_bad"],
+                "mapping_status": "mapped",
+                "epistemic_status": "reported",
+            },
+        ],
+        "citations": [
+            {
+                "citation_id": "c1",
+                "document_id": "epd-mislabeled",
+                "document_sha256": doc_sha,
+                "source_artifact_id": "art-1",
+                "page_number": 1,
+                "element_id": "p1-b1",
+                "text_excerpt": "Declared unit: 1 kg. GWP-fossil Upstream: 1.02 Core: 0.0304 kg CO2e.",
+            },
+            {
+                "citation_id": "c_bad",
+                "document_id": "epd-mislabeled",
+                "document_sha256": doc_sha,
+                "source_artifact_id": "art-1",
+                "page_number": 1,
+                "element_id": "p1-b1",
+                "text_excerpt": "Hallucinated Module D row -0.999 not in PDF",
+            },
+        ],
+    }
+    skill = select_skill_by_id("chemical")
+    profile = ExtractionProfile(
+        profile_id="p",
+        version="1.0.0",
+        purpose="test",
+        requested_fields=("report_title", "declared_units", "lifecycle_values"),
+        decimal_separator=".",
+        thousands_separator=",",
+    )
+    ext = extract(
+        doc,
+        profile,
+        skill,
+        ModelConfig(provider="mock", model_id="m", model_version="1"),
+        client=MockExtractionClient(payload),
+    )
+    assert len(ext.lifecycle_values) == 2
+    assert any(u.code == "LIFECYCLE_CLAIM_QUARANTINED" for u in ext.uncertainties)
+    assert any(u.code == "CITATION_QUARANTINED" for u in ext.uncertainties)
+    val, tag, conv_used, err = resolve_kgco2e_per_kg(ext, prefer_indicator="GWP-fossil")
+    assert err is None
+    assert val == Decimal("1.0504")
+    assert "A1+A3" in (tag or "")
     assert "A1+A3" in (tag or "")

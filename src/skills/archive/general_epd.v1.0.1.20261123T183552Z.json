@@ -1,0 +1,71 @@
+{
+  "supported_categories": [
+    "construction_epd",
+    "general_epd"
+  ],
+  "supported_methods": [
+    "EN 15804",
+    "ISO 14025",
+    "PEP ecopassport",
+    "NPCR 029",
+    "ISO 14067"
+  ],
+  "standard_versions": [
+    "EN 15804+A1",
+    "EN 15804+A2",
+    "ISO 14025 as reported",
+    "PEP PCR ed. 4 / NPCR 029 as reported"
+  ],
+  "terminology_rules": [
+    "retain declared/functional unit, PCR/programme edition, and time horizon verbatim",
+    "capture documented product mass, density, or grammage verbatim whenever declared unit differs from kg",
+    "for PV modules (NPCR 029), keep manufacturing per module or per rated capacity (kWp) strictly distinct from per kWh generated",
+    "for electrical equipment (PEP ecopassport), read the climate-change row and manufacturing stage column separately from use-phase electricity",
+    "preserve raw numeric strings verbatim and ensure value_raw appears verbatim in text_excerpt"
+  ],
+  "indicator_rules": [
+    "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
+    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG/GWP-IOBC rows separately for every declared stage (Upstream/A1, A2, Core/A3, A1-A3, Downstream, Use, C1-C4, Total, Module D)",
+    "preserve explicit MND/INA/MNR entries without zero-coercion and never merge Module D into A-C results"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "select exact product variant matching requested product_name and technical specification",
+    "keep manufacturing/cradle-to-gate stages strictly separate from use-phase, downstream, end-of-life, and Module D"
+  ],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "INDICATOR_UNCLEAR",
+    "UNIT_UNPARSEABLE",
+    "TABLE_CELL_LINK_UNCERTAIN"
+  ],
+  "examples": [
+    "multi-component equipment or vehicle glazing EPD must extract declared unit and unit-mass bridge verbatim when present",
+    "PEP electrical equipment profile reporting life-cycle total with use-phase electricity must keep manufacturing stage separate from life-cycle total"
+  ],
+  "prohibited_inferences": [
+    "sum lifecycle modules in-model",
+    "convert units or kWp-to-kWh in-model",
+    "substitute GWP sub-indicators without citing exact source row",
+    "merge Module D into A-C totals"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "clean-a1-a3"
+  ],
+  "skill_id": "general_epd",
+  "version": "1.0.1"
+}

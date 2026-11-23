@@ -23,7 +23,7 @@
   ],
   "indicator_rules": [
     "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
-    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG/GWP-IOBC rows separately for every declared stage (Upstream/A1, A2, Core/A3, A1-A3, Downstream, C1-C4, Total, Module D)",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
     "check for biogenic packaging carbon even on metal/mineral products (e.g. steel wire with cardboard packaging has distinct GWP-total, GWP-fossil, and GWP-GHG rows)",
     "preserve explicit MND/INA/MNR entries without zero-coercion and never merge Module D into A-C results"
   ],
@@ -37,7 +37,8 @@
   ],
   "variant_scenario_rules": [
     "select the exact product variant matching requested product_name, alloy/grade, strength class, thickness, or coating; never average across multiple product tables",
-    "keep A1-A3 subtotal separate from disaggregated A1/A2/A3 and keep Downstream, C1-C4, Total, and Module D separate"
+    "keep A1-A3 subtotal separate from disaggregated A1/A2/A3 and keep Downstream, C1-C4, Total, and Module D separate",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded"
   ],
   "abstentions": [
     "AMBIGUOUS_VARIANT",
@@ -67,5 +68,5 @@
     "density-grammage-bridge"
   ],
   "skill_id": "metal_mineral_plastic_glass",
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

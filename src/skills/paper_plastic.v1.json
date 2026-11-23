@@ -22,7 +22,7 @@
   ],
   "indicator_rules": [
     "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
-    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG/GWP-IOBC rows separately for every declared stage (Upstream/A1, A2, Core/A3, A1-A3, Downstream, C1-C4, Total, Module D)",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
     "preserve negative A1-A3 biogenic carbon storage signs verbatim (critical for paper/board/wood under EN 16485 and RICS §6.3.5)",
     "preserve explicit MND/INA/MNR entries without zero-coercion"
   ],
@@ -36,7 +36,9 @@
   ],
   "variant_scenario_rules": [
     "match exact resin grade, recycled content, or board grammage requested",
-    "keep A1-A3 cradle-to-gate distinct from Downstream, C1-C4 end-of-life biogenic release, Total, and Module D"
+    "keep A1-A3 cradle-to-gate distinct from Downstream, C1-C4 end-of-life biogenic release, Total, and Module D",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded",
+    "include consumer packaging (product container) when in cradle-to-gate scope; exclude distribution packaging (pallets/shrink-wrap), use phase, and end-of-life"
   ],
   "abstentions": [
     "AMBIGUOUS_VARIANT",
@@ -65,5 +67,5 @@
     "density-grammage-bridge"
   ],
   "skill_id": "paper_plastic",
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

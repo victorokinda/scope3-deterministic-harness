@@ -25,7 +25,7 @@
   ],
   "indicator_rules": [
     "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
-    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG/GWP-IOBC rows separately for every declared stage (Upstream/A1, A2, Core/A3, A1-A3, Downstream, Use, C1-C4, Total, Module D)",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
     "preserve explicit MND/INA/MNR entries without zero-coercion and never merge Module D into A-C results"
   ],
   "field_selection": [
@@ -38,7 +38,8 @@
   ],
   "variant_scenario_rules": [
     "select exact product variant matching requested product_name and technical specification",
-    "keep manufacturing/cradle-to-gate stages strictly separate from use-phase, downstream, end-of-life, and Module D"
+    "keep manufacturing/cradle-to-gate stages strictly separate from use-phase, downstream, end-of-life, and Module D",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded"
   ],
   "abstentions": [
     "AMBIGUOUS_VARIANT",
@@ -67,5 +68,5 @@
     "clean-a1-a3"
   ],
   "skill_id": "general_epd",
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

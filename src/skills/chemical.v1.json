@@ -24,7 +24,7 @@
   ],
   "indicator_rules": [
     "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
-    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG/GWP-IOBC rows separately for every declared stage (Upstream/A1, A2, Core/A3, A1-A3, Downstream, Total, Module D)",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
     "for agricultural chemical inputs, preserve non-CO2 gases (biogenic CH4/N2O) and LULUC rows separately; never approximate GWP-GHG by subtracting full GWP-biogenic",
     "preserve explicit MND/INA/MNR entries without zero-coercion"
   ],
@@ -38,7 +38,9 @@
   ],
   "variant_scenario_rules": [
     "match exact chemical formulation, purity, packaging container size (e.g. 5 L tank vs 0.75 L bottle), or plant location requested",
-    "keep A1-A3 (Upstream/Core) separate from Downstream, C1-C4, all-stage Total, and Module D; never add A1-A3 subtotal to A1/A2/A3"
+    "keep A1-A3 (Upstream/Core) separate from Downstream, C1-C4, all-stage Total, and Module D; never add A1-A3 subtotal to A1/A2/A3",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded",
+    "include consumer packaging (product container) when in cradle-to-gate scope; exclude distribution packaging (pallets/shrink-wrap), use phase, and end-of-life"
   ],
   "abstentions": [
     "AMBIGUOUS_VARIANT",
@@ -66,5 +68,5 @@
     "clean-a1-a3"
   ],
   "skill_id": "chemical",
-  "version": "1.0.2"
+  "version": "1.0.3"
 }

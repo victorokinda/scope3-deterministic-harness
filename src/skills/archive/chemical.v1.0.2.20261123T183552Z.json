@@ -1,0 +1,70 @@
+{
+  "supported_categories": [
+    "construction_epd",
+    "chemical"
+  ],
+  "supported_methods": [
+    "EN 15804",
+    "ISO 14025",
+    "ISO 14067",
+    "PACT v3",
+    "TfS"
+  ],
+  "standard_versions": [
+    "EN 15804+A1",
+    "EN 15804+A2",
+    "ISO 14025 as reported",
+    "ISO 14067 / PACT v3 as reported"
+  ],
+  "terminology_rules": [
+    "retain declared/functional unit, PCR/PCF methodology edition, and time horizon verbatim (1 kg, 1 metric tonne, 1 L, 100% active substance)",
+    "capture documented product-specific density or concentration factor verbatim as conversion_properties without converting in-model",
+    "preserve scientific notation and decimal separators verbatim (e.g. 1.75E+00 or 9,52E-01) and ensure value_raw appears verbatim in text_excerpt",
+    "for supplier PCFs, record whether biogenic CO2 uptake is included or excluded and note TfS-PACT alignment when stated"
+  ],
+  "indicator_rules": [
+    "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
+    "extract GWP-fossil, GWP-total, GWP-biogenic, GWP-luluc, and GWP-GHG/GWP-IOBC rows separately for every declared stage (Upstream/A1, A2, Core/A3, A1-A3, Downstream, Total, Module D)",
+    "for agricultural chemical inputs, preserve non-CO2 gases (biogenic CH4/N2O) and LULUC rows separately; never approximate GWP-GHG by subtracting full GWP-biogenic",
+    "preserve explicit MND/INA/MNR entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "match exact chemical formulation, purity, packaging container size (e.g. 5 L tank vs 0.75 L bottle), or plant location requested",
+    "keep A1-A3 (Upstream/Core) separate from Downstream, C1-C4, all-stage Total, and Module D; never add A1-A3 subtotal to A1/A2/A3"
+  ],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "INDICATOR_UNCLEAR",
+    "UNIT_UNPARSEABLE"
+  ],
+  "examples": [
+    "polymer resin or coating declared per 1 metric tonne must retain kg CO2e/metric_ton for deterministic conversion",
+    "chemical PCF under PACT v3 or TfS must retain exact supplier field label and biogenic uptake treatment verbatim"
+  ],
+  "prohibited_inferences": [
+    "sum modules in-model",
+    "scale per-tonne to per-kg in-model",
+    "infer density",
+    "substitute one GWP sub-indicator for another without citing its exact source row"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "clean-a1-a3"
+  ],
+  "skill_id": "chemical",
+  "version": "1.0.2"
+}
