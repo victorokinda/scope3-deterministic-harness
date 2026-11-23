@@ -11,8 +11,8 @@ modes:
     label: "Default"
     description: "Lean end-to-end run with minimal logging to verify baseline workflow."
   - id: "optimization"
-    label: "Optimization"
-    description: "CLI-first loop driven by an AI agent comparing and refining KIE skill files against ground truth."
+    label: "Evaluation & Optimization"
+    description: "Download PCFBench Task 7 EPDs and run CLI-first evaluation & AI-agent skill optimization (40 locked test + 5-fold CV)."
   - id: "capstone"
     label: "Capstone"
     description: "Multi-tier benchmark (frontier / mid / budget) disaggregated by corpus type with report exports."
@@ -29,6 +29,7 @@ defaults:
   default_model_id: "offline-heuristic"
   default_model_version: "1.0"
   default_api_key_env: "OPENAI_API_KEY"
+  default_pcfbench_dir: "~/.local/share/scope3-harness/pcfbench"
   capstone_tiers:
     - tier: "frontier"
       provider: "offline"

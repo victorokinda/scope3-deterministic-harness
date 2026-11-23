@@ -14,6 +14,7 @@ import typer
 from . import __version__
 from .calculator.engine import calculate_project
 from .evaluation.modes import evaluate_skill_against_ground_truth, run_capstone_benchmark
+from .evaluation.pcfbench import DEFAULT_PCFBENCH_DIR, fetch_pcfbench_task7
 from .ingestion.flexible_ledger import load_flexible_ledger
 from .ingestion.pipeline import ingest_folder_to_db
 from .models.calculation import ValidatedCalculationInput
@@ -21,6 +22,8 @@ from .pipeline.v2_runner import RunConfig, run_v2_pipeline
 from .store.db import DEFAULT_DB_PATH, HarnessDB
 
 app = typer.Typer(help="Scope 3 Deterministic Divide Harness (v2 lean PoC)")
+pcfbench_app = typer.Typer(help="Watershed-Climate/PCFBench Task 7 (EPD) dataset & evaluation")
+app.add_typer(pcfbench_app, name="pcfbench")
 
 
 @app.callback(invoke_without_command=True)
@@ -306,6 +309,29 @@ def verify_manifest_cmd(
             typer.echo(issue, err=True)
         raise typer.Exit(1)
     typer.echo("manifest verified")
+
+
+@pcfbench_app.command("fetch")
+def pcfbench_fetch_cmd(
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output-dir", help="Destination folder for task7_epd.jsonl and EPD PDFs."),
+    ] = DEFAULT_PCFBENCH_DIR,
+    limit: Annotated[
+        int | None, typer.Option("--limit", help="Optional limit on number of EPDs to fetch.")
+    ] = None,
+    force_jsonl: Annotated[
+        bool, typer.Option("--force-jsonl", help="Re-download task7_epd.jsonl even if cached.")
+    ] = False,
+) -> None:
+    """Download Watershed-Climate/PCFBench task7_epd.jsonl and fetch Environdec EPD PDFs."""
+    summary = fetch_pcfbench_task7(
+        output_dir,
+        limit=limit,
+        force_jsonl=force_jsonl,
+        on_progress=lambda msg, _pct: typer.echo(msg, err=True),
+    )
+    typer.echo(json.dumps(summary.to_dict(), indent=2))
 
 
 @app.command("ui")

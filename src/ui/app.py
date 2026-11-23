@@ -34,6 +34,14 @@ def _init_session(cfg: dict) -> None:
     st.session_state.setdefault("target_f1", float(defaults["target_f1"]))
     st.session_state.setdefault("hitl_threshold", float(defaults["hitl_threshold"]))
     st.session_state.setdefault("reporting_year", int(defaults["reporting_year"]))
+    st.session_state.setdefault(
+        "pcfbench_dir",
+        str(
+            Path(
+                defaults.get("default_pcfbench_dir", "~/.local/share/scope3-harness/pcfbench")
+            ).expanduser()
+        ),
+    )
     st.session_state.setdefault("last_run_id", None)
 
 

@@ -145,13 +145,118 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
             st.success("Project configuration saved to SQLite.", icon=":material/check_circle:")
 
     if st.session_state["run_mode"] == "optimization":
+        from pathlib import Path
+
+        from src.evaluation.pcfbench import fetch_pcfbench_task7, load_fetch_manifest
+
         with st.container(border=True):
-            st.markdown("**Optimization CLI command (agent-driven loop)**")
+            st.markdown("### Evaluation & optimization (PCFBench Task 7)")
+            st.caption(
+                "Download Watershed-Climate/PCFBench `task7_epd.jsonl` (175 ground-truthed Environdec EPDs) "
+                "and run CLI-first evaluation & AI-agent skill optimization. "
+                "`expected_output` is isolated strictly for scoring and never passed to any LLM."
+            )
+
+            col_dir, col_lim, col_btn = st.columns([3, 1, 1.5], vertical_alignment="bottom")
+            with col_dir:
+                pcf_dir_str = st.text_input(
+                    "PCFBench download folder",
+                    value=st.session_state["pcfbench_dir"],
+                    key="cfg_pcfbench_dir",
+                )
+            with col_lim:
+                fetch_limit = st.number_input(
+                    "Limit (0 = all)",
+                    min_value=0,
+                    max_value=175,
+                    value=0,
+                    step=5,
+                    key="cfg_pcfbench_limit",
+                )
+            with col_btn:
+                download_clicked = st.button(
+                    "Download PCFBench & EPDs",
+                    type="primary",
+                    icon=":material/cloud_download:",
+                    width="stretch",
+                    key="cfg_pcfbench_download_btn",
+                )
+
+            st.session_state["pcfbench_dir"] = pcf_dir_str.strip()
+
+            if download_clicked:
+                progress_bar = st.progress(0.0, text="Starting PCFBench Task 7 download...")
+                log_lines: list[str] = []
+                with st.status(
+                    "Downloading task7_epd.jsonl and Environdec EPDs...", expanded=True
+                ) as status:
+                    log_box = st.empty()
+
+                    def on_progress(msg: str, pct: float) -> None:
+                        log_lines.append(msg)
+                        progress_bar.progress(pct, text=msg[:120])
+                        log_box.code("\n".join(log_lines[-20:]), language="text")
+
+                    try:
+                        summary = fetch_pcfbench_task7(
+                            Path(st.session_state["pcfbench_dir"]),
+                            limit=int(fetch_limit) if int(fetch_limit) > 0 else None,
+                            on_progress=on_progress,
+                        )
+                        status.update(
+                            label=(
+                                f"PCFBench fetch complete — {summary.downloaded} downloaded, "
+                                f"{summary.cached} cached, {summary.unavailable} unavailable, {summary.errors} errors"
+                            ),
+                            state="complete",
+                        )
+                    except Exception as exc:
+                        status.update(label=f"PCFBench download failed: {exc}", state="error")
+                        st.error(str(exc), icon=":material/error:")
+
+            manifest = load_fetch_manifest(st.session_state["pcfbench_dir"])
+            if manifest:
+                ms = manifest.get("summary", {})
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Manifest rows", ms.get("total_rows", 0), border=True)
+                m2.metric("Ready PDFs", ms.get("ready_pdfs", 0), border=True)
+                m3.metric("Unavailable URLs", ms.get("unavailable", 0), border=True)
+                m4.metric("Fetch errors", ms.get("errors", 0), border=True)
+
+            st.markdown("**Evaluation & optimization CLI commands**")
+            pcf_dir_val = st.session_state["pcfbench_dir"]
+            provider_val = st.session_state["model_provider"]
+            model_val = st.session_state["model_id"]
+            ver_val = st.session_state["model_version"]
             st.code(
+                f"# 1. Fetch PCFBench Task 7 JSONL and Environdec EPD PDFs (resumable)\n"
+                f"uv run scope3-harness pcfbench fetch --output-dir {pcf_dir_val}\n\n"
+                f"# 2. Build hybrid split (40 locked test + 5-fold CV on remaining fetched PDFs)\n"
+                f"uv run scope3-harness pcfbench split --dir {pcf_dir_val} --test-size 40 --folds 5\n\n"
+                f"# 3. Evaluate 5-fold CV pass rate (never touches the 40 locked test EPDs)\n"
+                f"uv run scope3-harness pcfbench evaluate --dir {pcf_dir_val} --split cv "
+                f"--provider {provider_val} --model {model_val} --model-version {ver_val}\n\n"
+                f"# 4. Local SQLite ground-truth skill check (optional)\n"
                 f"uv run scope3-harness optimize --db {st.session_state['db_path']} "
                 f"--skill src/skills/construction_epd.v1.json "
-                f"--provider {st.session_state['model_provider']} "
-                f"--model {st.session_state['model_id']} "
+                f"--provider {provider_val} --model {model_val} "
                 f"--target-f1 {st.session_state['target_f1']}",
                 language="bash",
             )
+
+            with st.expander(
+                "Standard AI-agent optimization instructions (copy into your coding agent)",
+                expanded=False,
+            ):
+                agent_prompt = (
+                    f"Optimize the KIE skill files in src/skills/ against the PCFBench Task 7 EPD corpus at `{pcf_dir_val}`:\n"
+                    "1. Run `uv run scope3-harness pcfbench evaluate --dir "
+                    f"{pcf_dir_val} --split cv --provider {provider_val} --model {model_val} --model-version {ver_val}` "
+                    "to measure baseline per-fold and average 5-fold CV pass rate.\n"
+                    "2. Inspect per-family failure diagnostics (wrong indicator, wrong module, unit mismatch, or missing bridge). "
+                    "NEVER inspect or evaluate on the 40 locked test EPDs during iteration, and NEVER pass `expected_output` to the model.\n"
+                    "3. Make small, targeted edits to the relevant family skill file in `src/skills/` (archiving the previous version to `src/skills/archive/`).\n"
+                    "4. Re-run 5-fold CV evaluation. Keep the edit only if average CV pass rate improves; otherwise roll back from `src/skills/archive/`.\n"
+                    "5. Only after CV optimization converges, run `--split test` once to report unbiased locked-test accuracy."
+                )
+                st.code(agent_prompt, language="markdown")
