@@ -139,27 +139,66 @@ def _normalize_unit_token(unit_str: str) -> str:
     return unit_str.strip().replace(" ", "").casefold()
 
 
+def _select_target_claim(extraction: EPDExtractionResult) -> Any:
+    """Pick the best cradle-to-gate GWP-total numeric claim instead of blindly taking index 0."""
+    numeric_claims = [c for c in extraction.lifecycle_values if c.value is not None]
+    if not numeric_claims:
+        return extraction.lifecycle_values[0] if extraction.lifecycle_values else None
+
+    def _score(c: Any) -> tuple[int, int]:
+        ind = f"{c.indicator_canonical} {c.indicator_raw}".casefold()
+        mod = f"{c.module_canonical} {c.module_raw}".casefold()
+        ind_rank = (
+            3
+            if "gwp-total" in ind or "gwp total" in ind
+            else (2 if "gwp-ghg" in ind or "gwp-fossil" in ind else (1 if "gwp" in ind else 0))
+        )
+        mod_rank = (
+            3
+            if "a1-a3" in mod or "a1–a3" in mod or "cradle" in mod
+            else (1 if mod.startswith("a1") else 0)
+        )
+        return (ind_rank, mod_rank)
+
+    return max(numeric_claims, key=_score)
+
+
 def resolve_kgco2e_per_kg(
     extraction: EPDExtractionResult,
 ) -> tuple[Decimal | None, str | None, bool, str | None]:
     """Return (kgco2e_per_kg, raw_unit, conversion_used, error_reason).
 
-    If KIE already extracted kg CO2e/kg, returns the raw extracted Decimal directly.
-    If the EPD unit differs (e.g. per metric_ton, g, m^2 with bridge), delegates conversion
+    If KIE already extracted kg CO2e/kg (inline or combined with declared unit 1 kg),
+    returns the raw extracted Decimal directly. If the EPD unit or declared quantity
+    differs (e.g. per metric_ton, g, 1000 kg, or m^2 with bridge), delegates conversion
     STRICTLY to the deterministic calculator engine (zero LLM arithmetic).
     """
-    if not extraction.lifecycle_values:
+    claim = _select_target_claim(extraction)
+    if claim is None:
         return None, None, False, "No lifecycle GWP value extracted"
-    claim = extraction.lifecycle_values[0]
     if claim.value is None:
         return None, claim.unit_canonical or claim.unit_raw, False, "Extracted claim has null value"
 
     unit_str = (claim.unit_canonical or claim.unit_raw or "").strip()
+    declared_qty = Decimal("1")
+    if "/" not in unit_str and extraction.declared_units:
+        du = extraction.declared_units[0]
+        du_unit = str(du.canonical_unit or "").strip()
+        if du_unit and du_unit != "unknown":
+            unit_str = f"{unit_str}/{du_unit}"
+        if du.quantity is not None and du.quantity > 0:
+            declared_qty = du.quantity
+
     norm = _normalize_unit_token(unit_str)
-    if norm in {"kg_co2e/kg", "kgco2e/kg", "kgco2e/1kg", "kg_co2e/kilogram"}:
+    if norm in {
+        "kg_co2e/kg",
+        "kgco2e/kg",
+        "kgco2e/1kg",
+        "kg_co2e/kilogram",
+    } and declared_qty == Decimal("1"):
         return claim.value, unit_str, False, None
 
-    # Unit differs -> strictly invoke deterministic calculator for 1 kg activity
+    # Unit or declared quantity differs -> strictly invoke deterministic calculator
     try:
         selected = SelectedMetric(
             value_id=claim.value_id,
@@ -177,10 +216,11 @@ def resolve_kgco2e_per_kg(
             citation_ids=claim.citation_ids,
             selection_event_id=f"pcf-sel-{extraction.extraction_id}",
         )
+        activity_qty = Decimal("1") / declared_qty
         activity = ActivityInput(
             ledger_row_id=f"pcf-unit-check-{extraction.document_id}",
-            quantity_raw="1",
-            quantity=Decimal("1"),
+            quantity_raw=str(activity_qty),
+            quantity=activity_qty,
             purchase_unit_raw="kilogram",
             purchase_unit_canonical="kg",
             product_variant_id=selected.product_variant_id,
@@ -234,11 +274,41 @@ def values_match(
     return False
 
 
+def _parse_with_cache(
+    pdf_path: Path,
+    *,
+    doc_id: str,
+    doc_sha: str,
+    cache_dir: Path,
+    parser: PyMuPDFParser,
+) -> Any:
+    """Cache parsed PDFs on disk by SHA-256 so CV iterations don't re-parse 127 PDFs every run."""
+    from ..pipeline.v2_runner import parsed_document_from_db
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"{doc_sha or doc_id}.json"
+    if cache_file.is_file():
+        cached_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+        return parsed_document_from_db(
+            {
+                "document_id": doc_id,
+                "sha256": doc_sha,
+                "parser_name": cached_payload.get("parser_name", parser.name),
+                "parser_version": cached_payload.get("parser_version", parser.version),
+                "parsed": cached_payload,
+            }
+        )
+    parsed = parser.parse(pdf_path, document_id=doc_id, document_sha256=doc_sha)
+    cache_file.write_text(parsed.to_json(), encoding="utf-8")
+    return parsed
+
+
 def evaluate_pcfbench_split(
     pcfbench_dir: Path | str = DEFAULT_PCFBENCH_DIR,
     *,
     split: str = "cv",
     fold: int | None = None,
+    limit: int | None = None,
     confirm_locked_test: bool = False,
     model_provider: str | None = None,
     model_id: str | None = None,
@@ -248,15 +318,18 @@ def evaluate_pcfbench_split(
     env_file: Path | str = ".env",
     skills_dir: Path | None = None,
     client_factory: Callable[[dict[str, Any]], StructuredExtractionClient] | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Evaluate KIE skills across 5-fold CV (or locked test when explicitly confirmed)."""
+    import time
+
     from ..config import resolve_model_for_role
 
     if split not in {"cv", "test"}:
         raise ValueError("split must be 'cv' or 'test'")
     if split == "test" and not confirm_locked_test:
         raise PermissionError(
-            "Refusing to evaluate the 40 locked test EPDs without explicit confirm_locked_test=True "
+            "Refusing to evaluate the locked test EPDs without explicit confirm_locked_test=True "
             "(--confirm-locked-test). Use --split cv for optimization."
         )
 
@@ -281,11 +354,18 @@ def evaluate_pcfbench_split(
 
     items_by_id = {str(it["id"]): it for it in manifest.get("items", [])}
     parser = PyMuPDFParser()
+    parse_cache_dir = root / "parsed_cache"
     profile = ExtractionProfile(
         profile_id="v2.1-pcfbench-task7",
         version="1.0.0",
         purpose="pcfbench_task7_epd_evaluation",
-        requested_fields=("report_title", "product_variants", "declared_units", "lifecycle_values"),
+        requested_fields=(
+            "report_title",
+            "product_variants",
+            "declared_units",
+            "conversion_properties",
+            "lifecycle_values",
+        ),
         decimal_separator=".",
         thousands_separator=",",
     )
@@ -305,15 +385,30 @@ def evaluate_pcfbench_split(
                 for k, v in sorted(all_folds.items(), key=lambda kv: int(kv[0]))
             }
 
+    if limit is not None and limit > 0:
+        remaining_budget = limit
+        trimmed: dict[str, list[str]] = {}
+        for fname, ids in fold_groups.items():
+            if remaining_budget <= 0:
+                break
+            take = ids[:remaining_budget]
+            trimmed[fname] = take
+            remaining_budget -= len(take)
+        fold_groups = trimmed
+
     fold_summaries: dict[str, dict[str, Any]] = {}
     family_totals: dict[str, list[bool]] = defaultdict(list)
     skill_hashes: dict[str, str] = {}
     conversions_used = 0
     failures: list[dict[str, Any]] = []
+    total_planned = sum(len(v) for v in fold_groups.values())
+    processed = 0
 
     for fold_name, id_list in fold_groups.items():
         passed_count = 0
         for rec_id in id_list:
+            processed += 1
+            t_item = time.perf_counter()
             record = items_by_id.get(rec_id)
             if not record or not record.get("pdf_path"):
                 failures.append({"id": rec_id, "fold": fold_name, "reason": "Missing PDF record"})
@@ -330,7 +425,13 @@ def evaluate_pcfbench_split(
             pdf_path = Path(str(safe_case["pdf_path"]))
             doc_sha = str(record.get("sha256") or "")
             try:
-                parsed = parser.parse(pdf_path, document_id=rec_id, document_sha256=doc_sha)
+                parsed = _parse_with_cache(
+                    pdf_path,
+                    doc_id=rec_id,
+                    doc_sha=doc_sha,
+                    cache_dir=parse_cache_dir,
+                    parser=parser,
+                )
             except Exception as exc:
                 family_totals[family].append(False)
                 failures.append(
@@ -342,6 +443,10 @@ def evaluate_pcfbench_split(
                         "reason": f"PDF parse error: {exc}",
                     }
                 )
+                if on_progress:
+                    on_progress(
+                        f"[{processed}/{total_planned}] {safe_case['epd_code']} ({family}) -> PARSE ERROR: {exc}"
+                    )
                 continue
 
             doc_row_like = {
@@ -392,9 +497,20 @@ def evaluate_pcfbench_split(
                 pred_val, raw_unit, is_pass, reason = None, None, False, f"KIE failed: {exc}"
 
             family_totals[family].append(is_pass)
+            elapsed_s = time.perf_counter() - t_item
             if is_pass:
                 passed_count += 1
+                if on_progress:
+                    on_progress(
+                        f"[{processed}/{total_planned}] {safe_case['epd_code']} ({family}) "
+                        f"-> PASS ({pred_val} kgCO2e/kg, {elapsed_s:.1f}s)"
+                    )
             else:
+                if on_progress:
+                    on_progress(
+                        f"[{processed}/{total_planned}] {safe_case['epd_code']} ({family}) "
+                        f"-> FAIL ({elapsed_s:.1f}s): {str(reason)[:140]}"
+                    )
                 fail_entry: dict[str, Any] = {
                     "id": rec_id,
                     "epd_code": safe_case["epd_code"],

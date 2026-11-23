@@ -380,6 +380,10 @@ def pcfbench_evaluate_cmd(
     fold: Annotated[
         int | None, typer.Option("--fold", help="Optional single CV fold index (0..k-1).")
     ] = None,
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", help="Optional max EPDs to evaluate (for small batch tests)."),
+    ] = None,
     provider: Annotated[
         str | None, typer.Option("--provider", help="Override .env provider.")
     ] = None,
@@ -399,7 +403,7 @@ def pcfbench_evaluate_cmd(
         bool,
         typer.Option(
             "--confirm-locked-test",
-            help="Explicitly unlock final evaluation on the 40 locked test EPDs.",
+            help="Explicitly unlock final evaluation on the locked test EPDs.",
         ),
     ] = False,
 ) -> None:
@@ -409,12 +413,14 @@ def pcfbench_evaluate_cmd(
             pcfbench_dir,
             split=split,
             fold=fold,
+            limit=limit,
             confirm_locked_test=confirm_locked_test,
             model_provider=provider,
             model_id=model_id,
             model_version=model_version,
             endpoint=endpoint,
             api_key_env=api_key_env,
+            on_progress=lambda msg: typer.echo(msg, err=True),
         )
     except Exception as exc:
         typer.echo(str(exc), err=True)

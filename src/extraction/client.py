@@ -60,21 +60,35 @@ class InstructorOpenAIClient:
         except ImportError as exc:
             raise RuntimeError("install the extraction extra to use the OpenAI provider") from exc
         api_key = config.api_key.get_secret_value() if config.api_key else "local-endpoint-no-key"
-        raw = OpenAI(api_key=api_key, base_url=config.endpoint)
+        raw = OpenAI(api_key=api_key, base_url=config.endpoint, timeout=60.0)
         self.client = instructor.from_openai(raw)
         self.config = config
 
     def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
-        response = self.client.chat.completions.create(
-            model=self.config.model_id,
-            temperature=0,
-            seed=self.config.seed,
-            response_model=ExtractionPayload,
-            messages=[
+        inference_options: dict[str, Any] = {
+            "model": self.config.model_id,
+            "temperature": 0,
+            "max_retries": 2,
+            "strict": False,
+            "response_model": ExtractionPayload,
+            "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(request, sort_keys=True)},
             ],
+        }
+        is_gemini_compat = bool(
+            self.config.endpoint and "generativelanguage.googleapis.com" in self.config.endpoint
         )
+        if self.config.seed is not None and not is_gemini_compat:
+            inference_options["seed"] = self.config.seed
+        try:
+            response = self.client.chat.completions.create(**inference_options)
+        except Exception as exc:
+            if "seed" in inference_options and "seed" in str(exc).casefold():
+                inference_options.pop("seed", None)
+                response = self.client.chat.completions.create(**inference_options)
+            else:
+                raise
         return response.model_dump(mode="json")
 
 
@@ -116,6 +130,18 @@ def extract(
     )
     selected = select_requested_fields(payload, profile)
     selected.setdefault("validation_status", "needs_review")
+    # Backfill deterministic document identity on citations if omitted/truncated by an LLM
+    norm_citations = []
+    for cit in selected.get("citations", []):
+        if isinstance(cit, dict):
+            item = dict(cit)
+            item.setdefault("document_id", document.document_id)
+            item.setdefault("document_sha256", document.document_sha256)
+            item.setdefault("source_artifact_id", f"parse-{document.document_sha256[:12]}")
+            norm_citations.append(item)
+        else:
+            norm_citations.append(cit)
+    selected["citations"] = norm_citations
     result = EPDExtractionResult.model_validate(
         {
             "extraction_id": str(

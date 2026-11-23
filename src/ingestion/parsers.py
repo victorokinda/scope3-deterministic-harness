@@ -308,7 +308,16 @@ class PyMuPDFParser:
                 total_native_chars += len(" ".join(block.text for block in blocks).strip())
                 tables: list[LayoutTable] = []
                 finder = getattr(page, "find_tables", None)
-                if callable(finder):
+                stream_bytes = 0
+                try:
+                    stream_bytes = sum(
+                        len(document.xref_stream(xref) or b"") for xref in page.get_contents()
+                    )
+                except Exception:
+                    stream_bytes = 0
+                # Skip PyMuPDF find_tables on massive vector-art pages (>250 KB drawing stream)
+                # where its O(N^2) line intersection scan can hang indefinitely.
+                if callable(finder) and stream_bytes <= 250_000:
                     for table_index, found in enumerate(finder().tables, start=1):
                         rows = found.extract()
                         found_rows = getattr(found, "rows", None) or []

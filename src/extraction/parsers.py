@@ -51,6 +51,45 @@ class ExtractionPayload(StrictModel):
     validation_status: str = "needs_review"
 
 
+def _compact_document_for_llm(document: ParsedDocument) -> dict[str, Any]:
+    """Strip bulky coordinate arrays while preserving page/block/table IDs and verbatim text."""
+    pages_compact = []
+    for page in document.pages:
+        blocks = [{"block_id": b.block_id, "text": b.text} for b in page.blocks if b.text.strip()]
+        tables = []
+        for tbl in page.tables:
+            cells = [
+                {
+                    "cell_id": c.cell_id,
+                    "r": c.row_index,
+                    "c": c.column_index,
+                    "text": c.text,
+                }
+                for c in tbl.cells
+                if c.text.strip()
+            ]
+            if cells:
+                tables.append(
+                    {
+                        "table_id": tbl.table_id,
+                        "header_rows": [list(r) for r in tbl.header_rows],
+                        "cells": cells,
+                    }
+                )
+        pages_compact.append(
+            {
+                "page_number": page.page_number,
+                "blocks": blocks,
+                "tables": tables,
+            }
+        )
+    return {
+        "document_id": document.document_id,
+        "document_sha256": document.document_sha256,
+        "pages": pages_compact,
+    }
+
+
 def build_extraction_request(
     document: ParsedDocument,
     profile: ExtractionProfile,
@@ -59,7 +98,7 @@ def build_extraction_request(
     repair_instruction: str | None = None,
 ) -> ExtractionRequest:
     return ExtractionRequest(
-        document=document.to_dict(),
+        document=_compact_document_for_llm(document),
         profile=profile.model_dump(mode="json"),
         skill=skill.model_dump(mode="json"),
         model={
