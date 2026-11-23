@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -12,6 +13,8 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .models.config import ModelConfig
+
+_ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 ROLE_MODEL_ENV_KEYS: dict[str, tuple[str, ...]] = {
     "default": ("SCOPE3_MODEL_ID",),
@@ -32,8 +35,24 @@ ROLE_OVERRIDE_PREFIX: dict[str, str] = {
 }
 
 
+def _expand_env_value(raw: str, lookup: dict[str, str]) -> str:
+    """Expand ${VAR}, ${VAR:-default}, and $VAR against process env and prior .env keys."""
+
+    def _replace(match: re.Match[str]) -> str:
+        braced_name, default_val, bare_name = match.groups()
+        name = braced_name or bare_name
+        found = os.environ.get(name)
+        if found is None or found == "":
+            found = lookup.get(name, "")
+        if not found and default_val is not None:
+            return default_val
+        return found
+
+    return _ENV_VAR_RE.sub(_replace, raw)
+
+
 def parse_dotenv_file(path: Path | str = ".env") -> dict[str, str]:
-    """Parse KEY=VALUE pairs from a .env file without mutating os.environ."""
+    """Parse KEY=VALUE pairs from a .env file with ${VAR}/$VAR expansion (never mutates os.environ)."""
     env_path = Path(path)
     if not env_path.is_file():
         return {}
@@ -47,8 +66,11 @@ def parse_dotenv_file(path: Path | str = ".env") -> dict[str, str]:
         key, val = line.split("=", 1)
         key = key.strip()
         val = val.strip()
+        single_quoted = len(val) >= 2 and val[0] == val[-1] == "'"
         if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
             val = val[1:-1]
+        if not single_quoted:
+            val = _expand_env_value(val, values)
         if key:
             values[key] = val
     return values

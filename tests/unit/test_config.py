@@ -84,3 +84,39 @@ def test_dotenv_resolves_gateway_and_four_upper_snake_case_models(
     overridden = resolve_model_for_role("default", model_id="custom/override-1", env_file=env_file)
     assert overridden.model_id == "custom/override-1"
     assert overridden.model_version == "custom/override-1"
+
+
+def test_dotenv_expands_exported_shell_var_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for var in (
+        "SCOPE3_MODEL_PROVIDER",
+        "SCOPE3_MODEL_ID",
+        "SCOPE3_MODEL_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "UNSET_KEY_VAR",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GAP_CAP", "sk-from-zshrc-secret")
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "SCOPE3_MODEL_PROVIDER=openai-compatible\n"
+        "MIDTIER_MODEL_ID=gemini-2.5-flash\n"
+        "SCOPE3_MODEL_ID=${MIDTIER_MODEL_ID}\n"
+        "OPENAI_API_KEY=${GAP_CAP}\n"
+        "OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/\n",
+        encoding="utf-8",
+    )
+
+    prof = resolve_model_for_role("default", env_file=env_file)
+    assert prof.model_id == "gemini-2.5-flash"
+    assert prof.api_key is not None
+    assert prof.api_key.get_secret_value() == "sk-from-zshrc-secret"
+
+    # Unset ${VAR} expands to empty rather than treating literal '${UNSET_KEY_VAR}' as a key
+    env_unset = tmp_path / ".env.unset"
+    env_unset.write_text("OPENAI_API_KEY=${UNSET_KEY_VAR}\n", encoding="utf-8")
+    prof_unset = resolve_model_for_role("default", env_file=env_unset)
+    assert prof_unset.api_key is None
