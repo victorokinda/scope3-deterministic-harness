@@ -231,11 +231,13 @@ def _claim_page(claim: Any, citations_by_id: dict[str, Any] | None) -> int:
 def _aggregate_indicator_claims(
     claims: list[Any],
     citations_by_id: dict[str, Any] | None = None,
+    *,
+    allow_multi_subcolumn: bool = False,
 ) -> tuple[Decimal, Any, bool, tuple[str, ...]] | None:
     """Deterministically resolve cradle-to-gate value for one indicator's claims (no double counting).
 
-    Supports multi-subcolumn Upstream/Core tables (e.g. Food PCR splitting Upstream into
-    Agriculture + Ingredients + Packaging production) on a single table page without
+    When allow_multi_subcolumn=True (Food PCR), sums distinct Upstream/Core sub-columns
+    (e.g. Agriculture + Ingredients + Consumer Packaging) on a single table page without
     double-counting bilingual duplicate pages or A1-A3 subtotals.
     """
     valid_claims = [c for c in claims if c.value is not None and _module_bucket(c) != "OUT_OF_GATE"]
@@ -273,12 +275,16 @@ def _aggregate_indicator_claims(
     seen_subkeys: set[tuple[str, str]] = set()
     for c in best_page_claims:
         b = _module_bucket(c)
-        sub_label = " ".join(str(c.module_raw or c.module_canonical or "").casefold().split())
-        key = (b, sub_label)
-        if key in seen_subkeys:
-            continue
-        seen_subkeys.add(key)
-        by_bucket_list[b].append(c)
+        if allow_multi_subcolumn and b in {"A1", "A2", "A3"}:
+            sub_label = " ".join(str(c.module_raw or c.module_canonical or "").casefold().split())
+            key = (b, sub_label)
+            if key in seen_subkeys:
+                continue
+            seen_subkeys.add(key)
+            by_bucket_list[b].append(c)
+        else:
+            if b not in by_bucket_list:
+                by_bucket_list[b].append(c)
 
     if "A1-A3" in by_bucket_list:
         c = by_bucket_list["A1-A3"][0]
@@ -304,17 +310,40 @@ def _aggregate_indicator_claims(
     return None
 
 
+def _normalize_gwp_unit_numerator(unit_str: str) -> str:
+    """Repair bare mass numerators on GWP claims (e.g. 'g/kg' -> 'g_CO2e/kg')."""
+    if "/" in unit_str:
+        num, den = unit_str.split("/", 1)
+    else:
+        num, den = unit_str, ""
+    bare_map = {
+        "g": "g_CO2e",
+        "gram": "g_CO2e",
+        "grams": "g_CO2e",
+        "kg": "kg_CO2e",
+        "kilogram": "kg_CO2e",
+        "t": "metric_ton_CO2e",
+        "tonne": "metric_ton_CO2e",
+        "metric_ton": "metric_ton_CO2e",
+    }
+    mapped_num = bare_map.get(num.strip().casefold(), num.strip())
+    return f"{mapped_num}/{den.strip()}" if den else mapped_num
+
+
 def resolve_kgco2e_per_kg(
     extraction: EPDExtractionResult,
     *,
     prefer_indicator: str = "GWP-fossil",
     fallback_declared_unit: str | None = None,
+    allow_multi_subcolumn: bool = False,
+    prefer_total_if_high_biogenic: bool = False,
 ) -> tuple[Decimal | None, str | None, bool, str | None]:
     """Return (kgco2e_per_kg, unit_and_tag, conversion_used, error_reason).
 
     1. Deterministically aggregates disaggregated cradle-to-gate modules (Upstream+Core or A1+A2+A3,
-       including multi-subcolumn Upstream/Core stages) in Python (zero LLM arithmetic).
-    2. If unit is already kg CO2e/kg (inline or combined with declared unit 1 kg), returns directly.
+       including multi-subcolumn Upstream/Core stages for Food PCR) in Python (zero LLM arithmetic).
+    2. For agricultural/food EPDs (Guide §4), selects GWP-total when positive non-CO2 biogenic CH4
+       and LULUC emissions add >20% above GWP-fossil.
     3. If unit or declared quantity differs (e.g. metric_ton, 1000 kg, g CO2e/kg, or m^2 with bridge),
        delegates conversion STRICTLY to src/calculator/engine.py::calculate_line.
     """
@@ -332,21 +361,45 @@ def resolve_kgco2e_per_kg(
         if prefer_indicator.casefold() == "gwp-fossil"
         else ("GWP-total", "GWP-fossil", "GWP-GHG", "OTHER")
     )
+    resolved_by_ind: dict[str, tuple[Decimal, Any, bool, tuple[str, ...]]] = {}
+    for ind_name in ("GWP-fossil", "GWP-total", "GWP-GHG", "OTHER"):
+        if ind_name in grouped:
+            agg = _aggregate_indicator_claims(
+                grouped[ind_name],
+                citations_by_id=citations_by_id,
+                allow_multi_subcolumn=allow_multi_subcolumn,
+            )
+            if agg is not None:
+                resolved_by_ind[ind_name] = agg
+
     resolved_agg = None
     chosen_ind = None
     for ind_name in order:
-        if ind_name in grouped:
-            agg = _aggregate_indicator_claims(grouped[ind_name], citations_by_id=citations_by_id)
-            if agg is not None:
-                resolved_agg = agg
-                chosen_ind = ind_name
-                break
+        if ind_name in resolved_by_ind:
+            resolved_agg = resolved_by_ind[ind_name]
+            chosen_ind = ind_name
+            break
+
+    # Guide §4 agricultural guard: retain GWP-total when non-CO2 CH4/LULUC adds >20% above GWP-fossil
+    if (
+        prefer_total_if_high_biogenic
+        and chosen_ind == "GWP-fossil"
+        and "GWP-total" in resolved_by_ind
+        and resolved_agg is not None
+    ):
+        fossil_val = resolved_agg[0]
+        total_agg = resolved_by_ind["GWP-total"]
+        if fossil_val > 0 and total_agg[0] > fossil_val * Decimal("1.20"):
+            resolved_agg = total_agg
+            chosen_ind = "GWP-total"
 
     if resolved_agg is None:
         return None, None, False, "No cradle-to-gate GWP claims found"
 
     agg_value, rep_claim, modules_summed, used_mods = resolved_agg
-    unit_str = (rep_claim.unit_canonical or rep_claim.unit_raw or "").strip()
+    unit_str = _normalize_gwp_unit_numerator(
+        (rep_claim.unit_canonical or rep_claim.unit_raw or "").strip()
+    )
     declared_qty = Decimal("1")
     if "/" not in unit_str and extraction.declared_units:
         du = extraction.declared_units[0]
@@ -756,6 +809,7 @@ def evaluate_pcfbench_split(
         alt_pred_note = None
         conv_used = False
         fb_unit = str(safe_case.get("quantity_unit") or "") or None
+        is_food = family == "food_beverages"
         try:
             ext = extract(
                 parsed,
@@ -766,7 +820,11 @@ def evaluate_pcfbench_split(
                 repair_instruction=target_context,
             )
             pred_val, raw_unit, conv_used, conv_err = resolve_kgco2e_per_kg(
-                ext, prefer_indicator=prefer_ind, fallback_declared_unit=fb_unit
+                ext,
+                prefer_indicator=prefer_ind,
+                fallback_declared_unit=fb_unit,
+                allow_multi_subcolumn=is_food,
+                prefer_total_if_high_biogenic=is_food,
             )
             # Option E retry: if Pass 1 extracted 0 numeric GWP values on a PDF without VLM tables,
             # transcribe top candidate pages with VLM and retry extraction once.
@@ -798,12 +856,19 @@ def evaluate_pcfbench_split(
                         repair_instruction=target_context,
                     )
                     pred_val, raw_unit, conv_used, conv_err = resolve_kgco2e_per_kg(
-                        ext, prefer_indicator=prefer_ind, fallback_declared_unit=fb_unit
+                        ext,
+                        prefer_indicator=prefer_ind,
+                        fallback_declared_unit=fb_unit,
+                        allow_multi_subcolumn=is_food,
+                        prefer_total_if_high_biogenic=is_food,
                     )
             # Also compute alternate indicator (GWP-total vs GWP-fossil) for CV diagnostics only
             other_ind = "GWP-total" if prefer_ind == "GWP-fossil" else "GWP-fossil"
             alt_val, alt_unit, _, alt_err = resolve_kgco2e_per_kg(
-                ext, prefer_indicator=other_ind, fallback_declared_unit=fb_unit
+                ext,
+                prefer_indicator=other_ind,
+                fallback_declared_unit=fb_unit,
+                allow_multi_subcolumn=is_food,
             )
             if alt_err is None and alt_val is not None:
                 alt_pred_note = f"{alt_val} ({alt_unit})"

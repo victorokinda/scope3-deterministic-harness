@@ -693,13 +693,28 @@ def test_multi_subcolumn_upstream_sum_and_gram_co2e_conversion() -> None:
     )
     # Also verifies fallback_declared_unit="kilogram" resolves bare kg_CO2e -> kg_CO2e/kg
     val, tag, conv_used, err = resolve_kgco2e_per_kg(
-        ext, prefer_indicator="GWP-fossil", fallback_declared_unit="kilogram"
+        ext,
+        prefer_indicator="GWP-fossil",
+        fallback_declared_unit="kilogram",
+        allow_multi_subcolumn=True,
     )
     assert err is None
     assert val == Decimal("2.385")
 
-    # Verify g CO2 eq./kg deterministic conversion in calculator
-    from src.calculator.units import convert_activity
+    # Non-food (allow_multi_subcolumn=False) keeps only primary A1 + A3 (0.223 + 0.283 = 0.506)
+    val_single, _, _, err_single = resolve_kgco2e_per_kg(
+        ext,
+        prefer_indicator="GWP-fossil",
+        fallback_declared_unit="kilogram",
+        allow_multi_subcolumn=False,
+    )
+    assert err_single is None
+    assert val_single == Decimal("0.506")
 
+    # Verify g CO2 eq./kg deterministic conversion & bare g/kg numerator repair
+    from src.calculator.units import convert_activity
+    from src.evaluation.pcfbench_cv import _normalize_gwp_unit_numerator
+
+    assert _normalize_gwp_unit_numerator("g/kg") == "g_CO2e/kg"
     assert convert_activity(Decimal("886"), "g CO2 eq.", "kg_CO2e") == Decimal("0.886")
     assert "A1+A3" in (tag or "")
