@@ -29,6 +29,12 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
         c2.metric("Model", st.session_state["model_id"])
         c3.metric("Ledger rows ready", len(items))
         c4.metric("Documents in DB", len(docs))
+        if st.session_state["run_mode"] == "capstone":
+            st.caption(
+                f"Capstone artifacts output folder: "
+                f"`{st.session_state.get('capstone_output_dir', 'data/capstone_exports')}` "
+                "(configurable in Tab 1)"
+            )
 
     if not items:
         st.warning(
@@ -62,13 +68,15 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                 tiers = resolve_capstone_tiers(
                     offline=(st.session_state["model_provider"] == "offline")
                 )
-                out_dir = Path("data/capstone_exports")
+                out_dir = Path(
+                    st.session_state.get("capstone_output_dir", "data/capstone_exports")
+                ).expanduser()
                 cap_res = run_capstone_benchmark(
                     db, tiers=tiers, output_dir=out_dir, project_id=project_id
                 )
                 last_run_id = cap_res["tiers"][-1]["pipeline"]["run_id"]
                 st.session_state["last_run_id"] = last_run_id
-                on_event(f"Capstone artifacts saved to {out_dir}", 1.0, "done")
+                on_event(f"Capstone artifacts saved to {out_dir.resolve()}", 1.0, "done")
                 status.update(label="Capstone benchmark complete", state="complete")
             else:
                 summary = run_v2_pipeline(

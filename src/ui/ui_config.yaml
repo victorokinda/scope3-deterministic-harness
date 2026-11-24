@@ -30,6 +30,7 @@ defaults:
   default_model_version: "1.0"
   default_api_key_env: "OPENAI_API_KEY"
   default_pcfbench_dir: "~/.local/share/scope3-harness/pcfbench"
+  default_capstone_output_dir: "data/capstone_exports"
   capstone_tiers:
     - tier: "frontier"
       provider: "offline"

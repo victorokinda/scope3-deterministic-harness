@@ -190,9 +190,107 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                     "target_f1": target_f1,
                     "hitl_threshold": hitl_threshold,
                     "reporting_year": int(reporting_year),
+                    "capstone_output_dir": st.session_state.get(
+                        "capstone_output_dir", "data/capstone_exports"
+                    ),
                 },
             )
             st.success("Project configuration saved to SQLite.", icon=":material/check_circle:")
+
+    if st.session_state["run_mode"] == "capstone":
+        from pathlib import Path
+
+        with st.container(border=True):
+            st.markdown("### Capstone report artifacts & output folder")
+            st.caption(
+                "Choose where Capstone mode writes drop-in report sections "
+                "(`method.md`, `results.md`, `discussion.md`), disaggregated metrics "
+                "(`capstone_metrics.csv`), and `capstone_summary.json`."
+            )
+
+            cap_col1, cap_col2 = st.columns([3, 1.2], vertical_alignment="bottom")
+            with cap_col1:
+                cap_dir_val = st.text_input(
+                    "Capstone artifacts output folder",
+                    value=st.session_state.get("capstone_output_dir", "data/capstone_exports"),
+                    placeholder="e.g. data/capstone_exports or docs/reports/capstone_run",
+                    key="cfg_capstone_output_dir",
+                )
+            with cap_col2:
+                save_cap_dir = st.button(
+                    "Save output folder",
+                    type="primary",
+                    icon=":material/folder_open:",
+                    width="stretch",
+                    key="cfg_capstone_save_dir_btn",
+                )
+
+            cleaned_cap_dir = cap_dir_val.strip() or "data/capstone_exports"
+            if save_cap_dir:
+                st.session_state["capstone_output_dir"] = cleaned_cap_dir
+                target_db = HarnessDB(st.session_state["db_path"])
+                target_db.upsert_project(
+                    project_id=st.session_state["project_id"],
+                    name=st.session_state["project_name"],
+                    mode=st.session_state["run_mode"],
+                    config={
+                        "parser_choice": st.session_state["parser_choice"],
+                        "enable_chart_vlm": st.session_state["enable_chart_vlm"],
+                        "model_provider": st.session_state["model_provider"],
+                        "model_id": st.session_state["model_id"],
+                        "model_endpoint": st.session_state.get("model_endpoint", ""),
+                        "model_version": st.session_state["model_version"],
+                        "api_key_env": st.session_state["api_key_env"],
+                        "target_f1": st.session_state["target_f1"],
+                        "hitl_threshold": st.session_state["hitl_threshold"],
+                        "reporting_year": int(st.session_state["reporting_year"]),
+                        "capstone_output_dir": cleaned_cap_dir,
+                    },
+                )
+                st.success(
+                    f"Capstone output folder saved: `{cleaned_cap_dir}`",
+                    icon=":material/check_circle:",
+                )
+            else:
+                st.session_state["capstone_output_dir"] = cleaned_cap_dir
+
+            resolved_cap_dir = Path(st.session_state["capstone_output_dir"]).expanduser()
+            expected_files = (
+                "method.md",
+                "results.md",
+                "discussion.md",
+                "capstone_metrics.csv",
+                "capstone_summary.json",
+            )
+            existing_files = [f for f in expected_files if (resolved_cap_dir / f).is_file()]
+            m1, m2, m3 = st.columns(3)
+            m1.metric(
+                "Configured output folder",
+                st.session_state["capstone_output_dir"],
+                border=True,
+            )
+            m2.metric(
+                "Generated artifacts found",
+                f"{len(existing_files)} / {len(expected_files)}",
+                border=True,
+            )
+            m3.metric(
+                "Active tiers (.env)",
+                "3 (frontier / mid / budget)",
+                border=True,
+            )
+
+            st.caption(
+                f"Resolved path: `{resolved_cap_dir.resolve()}` · "
+                "PCFBench CV & locked-test reports are also saved in `docs/reports/`."
+            )
+            st.markdown("**Equivalent Capstone CLI command**")
+            st.code(
+                f"uv run scope3-harness capstone \\\n"
+                f"  --db {st.session_state['db_path']} \\\n"
+                f"  --output-dir {st.session_state['capstone_output_dir']}",
+                language="bash",
+            )
 
     if st.session_state["run_mode"] == "optimization":
         from pathlib import Path

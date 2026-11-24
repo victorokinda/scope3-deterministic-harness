@@ -45,6 +45,10 @@ def _init_session(cfg: dict) -> None:
             ).expanduser()
         ),
     )
+    st.session_state.setdefault(
+        "capstone_output_dir",
+        str(defaults.get("default_capstone_output_dir", "data/capstone_exports")),
+    )
     st.session_state.setdefault("last_run_id", None)
 
 

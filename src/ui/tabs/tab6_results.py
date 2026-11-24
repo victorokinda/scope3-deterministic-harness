@@ -6,11 +6,67 @@ import csv
 import io
 import json
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
 
 from src.store.db import HarnessDB
+
+
+def _render_capstone_artifacts_panel() -> None:
+    """Display preview & download controls for generated Capstone report sections."""
+    cap_dir_raw = str(st.session_state.get("capstone_output_dir", "data/capstone_exports"))
+    cap_dir = Path(cap_dir_raw).expanduser()
+    artifact_specs = [
+        ("method.md", "Method section", "text/markdown", ":material/article:"),
+        ("results.md", "Results section", "text/markdown", ":material/bar_chart:"),
+        ("discussion.md", "Discussion section", "text/markdown", ":material/forum:"),
+        ("capstone_metrics.csv", "Metrics CSV", "text/csv", ":material/table_view:"),
+        ("capstone_summary.json", "Summary JSON", "application/json", ":material/data_object:"),
+    ]
+    present = [
+        (fname, lbl, mime, ico)
+        for fname, lbl, mime, ico in artifact_specs
+        if (cap_dir / fname).is_file()
+    ]
+    if not present and st.session_state.get("run_mode") != "capstone":
+        return
+
+    st.divider()
+    with st.container(border=True):
+        st.markdown("### Capstone report artifacts")
+        st.caption(f"Output folder: `{cap_dir.resolve()}` *(configure in Tab 1 -> Capstone mode)*")
+        if not present:
+            st.info(
+                "No Capstone artifacts generated in this folder yet. Run Tab 4 in Capstone mode "
+                "or run `scope3-harness capstone --output-dir ...` to generate `method.md`, "
+                "`results.md`, `discussion.md`, and `capstone_metrics.csv`.",
+                icon=":material/info:",
+            )
+            return
+
+        with st.container(horizontal=True):
+            for fname, lbl, mime, ico in present:
+                st.download_button(
+                    f"Download {lbl}",
+                    data=(cap_dir / fname).read_text(encoding="utf-8"),
+                    file_name=fname,
+                    mime=mime,
+                    icon=ico,
+                    key=f"tab6_dl_cap_{fname.replace('.', '_')}",
+                )
+
+        md_present = [fname for fname, _, mime, _ in present if mime == "text/markdown"]
+        if md_present:
+            preview_choice = st.segmented_control(
+                "Preview report section",
+                options=md_present,
+                default=md_present[0],
+                key="tab6_cap_preview_select",
+            )
+            if preview_choice:
+                st.markdown((cap_dir / preview_choice).read_text(encoding="utf-8"))
 
 
 def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
@@ -23,6 +79,7 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
     runs = db.list_runs(project_id)
     if not runs:
         st.info("No completed runs yet. Execute Tab 4 to view results.", icon=":material/info:")
+        _render_capstone_artifacts_panel()
         return
 
     run_ids = [r["run_id"] for r in runs]
@@ -119,3 +176,5 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
             icon=":material/verified_user:",
             key="dl_provenance_json",
         )
+
+    _render_capstone_artifacts_panel()
