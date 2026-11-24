@@ -1,0 +1,11 @@
+Iteration,Run ID,Scope,n,Numeric Extracted,Strict <=0.5%,Within <=2%,Within <=5%,Within 2x,Median |RE|,Key Engineering Change
+Iter 0a,ea6ce9,Fold 0 subset,5,0/5 (0.0%),0.0%,0.0%,0.0%,0.0%,N/A,Pre-fix baseline (Instructor strict=True + Gemini seed 400 + PyMuPDF vector hang)
+Iter 0b,59d5c5,Fold 0 subset,5,4/5 (80.0%),20.0%,40.0%,80.0%,80.0%,2.17%,"strict=False, skip Gemini seed, >250KB vector guard, EU commas, A1+A3 Python sum"
+Iter 0c,ede919,Fold 0 subset,10,6/10 (60.0%),30.0%,30.0%,40.0%,60.0%,1.14%,"chemical skill v1.0.1 (prefer GWP-fossil), conversion_properties quarantine"
+Iter 1,9b72e1,Full Fold 0,20,15/20 (75.0%),35.0%,55.0%,60.0%,70.0%,0.90%,"Word-wrapped qty, cross-page grounding, page pruning, 90s timeout"
+Iter 2,71f427,Full Fold 0,20,14/20 (70.0%),30.0%,35.0%,45.0%,65.0%,1.60%,Full GWP_Extraction_Guide.md in all skills (caused 30-cell output bloat & A1-A3 mislabeling)
+Iter 3,f83cff,Full Fold 0,20,16/20 (80.0%),45.0%,55.0%,60.0%,75.0%,0.00%,"Guide §1 tight scoping, PCFBench Task 7 description, module_raw-first bucketing, aux quarantine"
+Iter 4a,3f4eda,Full Fold 0,20,19/20 (95.0%),60.0%,65.0%,70.0%,90.0%,0.00%,Option A+B context compression (-68% payload) + Option E VLM table fallback + variant ref fix
+Iter 4b,f21f0f,5-Fold CV,97,82/97 (84.5%),51.5%,55.7%,61.9%,81.4%,0.00%,Full 5-fold CV generalization baseline across all 97 CV EPDs
+Iter 5,4ca54f,5-Fold CV,97,86/97 (88.7%),51.5%,56.7%,64.9%,87.6%,0.00%,"Multi-subcolumn Upstream/Core sum, g_CO2e unit, word/Unicode-hyphen parsing, scanned/0-claim VLM"
+Iter 6,087956,5-Fold CV,97,88/97 (90.7%),53.6%,58.8%,62.9%,88.7%,0.00%,"Food-scoped multi-subcolumn sum, Guide §4 high-biogenic CH4/LULUC guard, g/kg numerator repair"

@@ -1,0 +1,9 @@
+Family Skill,Skill Version,CV Total,Iter 4b Passed,Iter 4b Rate,Iter 5 Passed,Iter 5 Rate,Iter 6 Passed,Iter 6 Rate,Adj. Live-PDF Rate (excl. SOMET Rev.1 drift)
+construction_epd,1.0.1,3,3,100.0%,3,100.0%,3,100.0%,100.0%
+textiles,1.0.2,5,4,80.0%,4,80.0%,4,80.0%,80.0%
+chemical,1.0.3,26,18,69.2%,18,69.2%,17,65.4%,65.4%
+paper_plastic,1.0.2,5,2,40.0%,2,40.0%,3,60.0%,60.0%
+metal_mineral_plastic_glass,1.0.2,38,18,47.4%,17,44.7%,19,50.0%,71.1% (27/38)
+general_epd,1.0.2,2,2,100.0%,2,100.0%,1,50.0%,50.0%
+food_beverages,1.0.3,18,3,16.7%,4,22.2%,5,27.8%,27.8%
+ALL CV EPDs,—,97,50,51.5%,50,51.5%,52,53.6%,61.9% (60/97)

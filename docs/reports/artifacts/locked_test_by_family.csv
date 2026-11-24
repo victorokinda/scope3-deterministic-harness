@@ -1,0 +1,9 @@
+Family Skill,Skill Version,Locked Test n,Mid-Tier Passed (<=0.5%),Mid-Tier Rate
+metal_mineral_plastic_glass,1.0.2,12,9,75.0%
+construction_epd,1.0.1,1,1,100.0%
+textiles,1.0.2,1,1,100.0%
+chemical,1.0.3,8,4,50.0%
+food_beverages,1.0.3,5,2,40.0%
+general_epd,1.0.2,1,0,0.0% (1.99% rel err)
+paper_plastic,1.0.2,2,0,0.0% (both within 24%)
+ALL LOCKED TEST,—,30,17,56.7%
