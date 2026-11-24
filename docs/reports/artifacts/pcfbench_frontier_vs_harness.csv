@@ -1,6 +1,7 @@
 System / Model,Paradigm,Source,n,Within 2x,Within 5x,Median |RE|,Mean RE,Strict <=0.5%
 Scope3 Harness (gemini-3.8-flash),Grounded EPD KIE + Deterministic Calc,Locked Test (This Work),30,93.3%,96.7%,0.0%,+0.023,56.7%
 Scope3 Harness (gemini-4-carbon)*,Grounded EPD KIE + Deterministic Calc,Locked Test Matched (This Work),26,84.6%,88.5%,0.0%,N/A,57.7%
+Scope3 Harness (gemini-3.1-flash-lite),Grounded EPD KIE + Deterministic Calc,Locked Test (This Work),30,10.0% (100% prec.),10.0%,0.0% (n=3),0.000,10.0%
 Scope3 Harness (gemini-3.8-flash),Grounded EPD KIE + Deterministic Calc,5-Fold CV (This Work),97,88.7%,90.7%,0.0%,N/A,53.6%
 Gemini 3.1 Pro†,Direct Estimation (With comp. + region),PCFBench Table 11,175,83.4%,98.3%,25.8%,+0.015,N/A
 Claude Opus 4.6†,Direct Estimation (With comp. + region),PCFBench Table 11,175,80.6%,98.9%,29.9%,+0.039,N/A

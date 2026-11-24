@@ -1,5 +1,6 @@
-Tier,Model ID,Run ID,Completed / Total,Status,Grounded Numeric,Strict <=0.5%,Within <=2%,Within <=5%,Within 2x,Within 5x,Median |RE|,Typical Latency/EPD
-Mid-Tier (Full Test),gemini-3.8-flash,4cc160,30 / 30,Complete,29/30 (96.7%),17/30 (56.7%),19/30 (63.3%),20/30 (66.7%),28/30 (93.3%),29/30 (96.7%),0.00%,~35s
-Mid-Tier (Matched Subset),gemini-3.8-flash,4cc160,26 / 26,Matched to Frontier,25/26 (96.2%),15/26 (57.7%),16/26 (61.5%),17/26 (65.4%),24/26 (92.3%),25/26 (96.2%),0.00%,~35s
-Frontier (Matched Subset),gemini-4-carbon,d73228,26 / 30,4 blocked (HTTP 402),23/26 (88.5%),15/26 (57.7%),16/26 (61.5%),17/26 (65.4%),22/26 (84.6%),23/26 (88.5%),0.00%,~100s
-Budget-Tier,gemini-3.1-flash-lite,5f5570,0 / 30,30 blocked (HTTP 402),N/A,N/A,N/A,N/A,N/A,N/A,N/A,Pending credit top-up
+Tier,Model ID,Run ID,Evaluated / Total,Status,Grounded Numeric,Strict <=0.5%,Precision | Grounded,Within <=2%,Within <=5%,Within 2x,Within 5x,Median |RE| (num),Typical Latency/EPD
+Mid-Tier (Full),gemini-3.8-flash,4cc160,30 / 30,Complete,29/30 (96.7%),17/30 (56.7%),17/29 (58.6%),19/30 (63.3%),20/30 (66.7%),28/30 (93.3%),29/30 (96.7%),0.00%,~35s
+Mid-Tier (Matched),gemini-3.8-flash,4cc160,26 / 26,Matched to Frontier,25/26 (96.2%),15/26 (57.7%),15/25 (60.0%),16/26 (61.5%),17/26 (65.4%),24/26 (92.3%),25/26 (96.2%),0.00%,~35s
+Frontier (Matched),gemini-4-carbon,d73228,26 / 30,4 blocked (HTTP 402),23/26 (88.5%),15/26 (57.7%),15/23 (65.2%),16/26 (61.5%),17/26 (65.4%),22/26 (84.6%),23/26 (88.5%),0.00%,~100s
+Budget-Tier (Full),gemini-3.1-flash-lite,141a54,30 / 30,Complete (Fail-Closed),3/30 (10.0%),3/30 (10.0%),3/3 (100.0%),3/30 (10.0%),3/30 (10.0%),3/30 (10.0%),3/30 (10.0%),0.00%,~3.5s
+Budget-Tier (Matched),gemini-3.1-flash-lite,141a54,26 / 26,Matched to Frontier,3/26 (11.5%),3/26 (11.5%),3/3 (100.0%),3/26 (11.5%),3/26 (11.5%),3/26 (11.5%),3/26 (11.5%),0.00%,~3.5s
