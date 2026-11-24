@@ -126,6 +126,43 @@ def _reconcile_raw_decimal(
     raise ValueError(f"unparseable numeric notation: {raw!r}")
 
 
+def _excerpt_has_numeric_match(
+    raw: str,
+    target_val: Decimal | None,
+    excerpt: str,
+    *,
+    decimal_separator: str | None = None,
+    thousands_separator: str | None = None,
+) -> bool:
+    if raw in excerpt or raw.replace(",", ".") in excerpt.replace(",", "."):
+        return True
+    if target_val is None:
+        return False
+    cleaned_excerpt = (
+        excerpt.replace("\u2212", "-")
+        .replace("\u2010", "-")
+        .replace("\u2011", "-")
+        .replace("\u2012", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+    )
+    for tok in _EMBEDDED_NUMBER_RE.findall(cleaned_excerpt):
+        try:
+            if (
+                _reconcile_raw_decimal(
+                    tok,
+                    target_val,
+                    decimal_separator=decimal_separator,
+                    thousands_separator=thousands_separator,
+                )
+                == target_val
+            ):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def verify_numeric_evidence(
     claim: LifecycleClaim,
     citations: dict[str, SourceCitation],
@@ -138,23 +175,27 @@ def verify_numeric_evidence(
     # Preserve explicit non-numeric EPD declarations (MND, INA, MNR) without zero-coercion
     if claim.value is None and claim.value_raw.strip().upper() in _NON_NUMERIC_DECLARATIONS:
         return
-    found = False
-    for citation_id in claim.citation_ids:
-        citation = citations.get(citation_id)
-        if citation is None:
-            raise ValueError(f"unresolved citation: {citation_id}")
-        if claim.value_raw in citation.text_excerpt or (
-            claim.value_raw.replace(",", ".") in citation.text_excerpt.replace(",", ".")
-        ):
-            found = True
-    if not found:
-        raise ValueError("raw numeric string does not occur in cited source excerpt")
     parsed = _reconcile_raw_decimal(
         claim.value_raw,
         claim.value,
         decimal_separator=decimal_separator,
         thousands_separator=thousands_separator,
     )
+    found = False
+    for citation_id in claim.citation_ids:
+        citation = citations.get(citation_id)
+        if citation is None:
+            raise ValueError(f"unresolved citation: {citation_id}")
+        if _excerpt_has_numeric_match(
+            claim.value_raw,
+            parsed,
+            citation.text_excerpt,
+            decimal_separator=decimal_separator,
+            thousands_separator=thousands_separator,
+        ):
+            found = True
+    if not found:
+        raise ValueError("raw numeric string does not occur in cited source excerpt")
     if claim.value is not None and parsed != claim.value:
         raise ValueError(
             f"parsed value does not reconcile with raw numeric string "
@@ -327,19 +368,24 @@ def _verify_raw_number(
 ) -> None:
     if not citation_ids:
         raise ValueError("numeric claim has no citation")
-    if not any(
-        raw in citations[cid].text_excerpt
-        or raw.replace(",", ".") in citations[cid].text_excerpt.replace(",", ".")
-        for cid in citation_ids
-        if cid in citations
-    ):
-        raise ValueError("raw numeric string does not occur in cited source excerpt")
     reconciled = _reconcile_raw_decimal(
         raw,
         parsed_value,
         decimal_separator=decimal_separator,
         thousands_separator=thousands_separator,
     )
+    if not any(
+        _excerpt_has_numeric_match(
+            raw,
+            reconciled,
+            citations[cid].text_excerpt,
+            decimal_separator=decimal_separator,
+            thousands_separator=thousands_separator,
+        )
+        for cid in citation_ids
+        if cid in citations
+    ):
+        raise ValueError("raw numeric string does not occur in cited source excerpt")
     if reconciled != parsed_value:
         raise ValueError(
             f"parsed value does not reconcile with raw numeric string "

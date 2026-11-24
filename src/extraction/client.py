@@ -241,7 +241,28 @@ def extract(
                 }
             )
 
-    if (clean_lifecycle or not orig_lifecycle) and (bad_citation_ids or quarantined_lc_notes):
+    def _has_unresolved(items: list[Any]) -> bool:
+        for item in items:
+            if isinstance(item, dict):
+                for cid in item.get("citation_ids") or []:
+                    if cid not in valid_citations_map:
+                        return True
+        return False
+
+    has_unresolved_refs = any(
+        _has_unresolved(list(selected.get(field, [])))
+        for field in (
+            "lifecycle_values",
+            "conversion_properties",
+            "declared_units",
+            "product_variants",
+            "uncertainties",
+        )
+    )
+
+    if (clean_lifecycle or not orig_lifecycle) and (
+        bad_citation_ids or quarantined_lc_notes or has_unresolved_refs
+    ):
         selected["citations"] = valid_citations_raw
 
         def _filter_cited_items(items: list[Any]) -> list[Any]:
@@ -268,9 +289,7 @@ def extract(
         selected["product_variants"] = _filter_cited_items(
             list(selected.get("product_variants", []))
         )
-        clean_units = _filter_cited_items(list(selected.get("declared_units", [])))
-        if clean_units or not selected.get("declared_units"):
-            selected["declared_units"] = clean_units
+        selected["declared_units"] = _filter_cited_items(list(selected.get("declared_units", [])))
         # Also sanitize any LLM-emitted uncertainties referencing quarantined citations
         sanitized_unc: list[Any] = []
         for unc in extra_uncertainties:

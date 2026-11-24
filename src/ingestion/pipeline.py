@@ -192,7 +192,14 @@ def transcribe_image_tables_with_vlm(
         if not candidates:
             return ()
 
-        target_pages = [pno for _, pno in sorted(candidates, reverse=True)[:max_pages]]
+        # For fully scanned PDFs (all pages near-zero text), prioritize mid/late pages (4..N) where EPD impact tables live
+        if all(score <= 10 for score, _ in candidates) and len(candidates) > max_pages:
+            scanned_pages = [pno for _, pno in candidates]
+            late = [p for p in scanned_pages if p >= 4]
+            early = [p for p in scanned_pages if p < 4]
+            target_pages = (late + early)[:max_pages]
+        else:
+            target_pages = [pno for _, pno in sorted(candidates, reverse=True)[:max_pages]]
         client = OpenAI(api_key=resolved_key, base_url=resolved_url, timeout=90.0)
         prompt = (
             "Transcribe any Environmental Impact / LCA / GWP results table(s) shown in this EPD page image "

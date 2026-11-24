@@ -310,12 +310,26 @@ def _aggregate_indicator_claims(
     return None
 
 
-def _normalize_gwp_unit_numerator(unit_str: str) -> str:
-    """Repair bare mass numerators on GWP claims (e.g. 'g/kg' -> 'g_CO2e/kg')."""
+def _normalize_gwp_unit_numerator(unit_str: str, unit_raw: str | None = None) -> str:
+    """Repair bare mass numerators and prevent LLM 1000x g-vs-kg CO2e unit-label slips."""
+    import re as _re
+
     if "/" in unit_str:
         num, den = unit_str.split("/", 1)
     else:
         num, den = unit_str, ""
+
+    # Check raw printed unit first so LLM rewriting "g CO2 eq." -> "kg_CO2e" cannot cause a 1000x error
+    raw_head = (unit_raw or "").split("/", 1)[0].strip().casefold()
+    if raw_head:
+        if _re.search(r"(?:^|\b)g\s*(?:co2|co₂)", raw_head) and "kg" not in raw_head:
+            return f"g_CO2e/{den.strip()}" if den else "g_CO2e"
+        if (
+            _re.search(r"(?:^|\b)(?:t|tonne|metric[\s_]*ton)\s*(?:co2|co₂)", raw_head)
+            and "kg" not in raw_head
+        ):
+            return f"metric_ton_CO2e/{den.strip()}" if den else "metric_ton_CO2e"
+
     bare_map = {
         "g": "g_CO2e",
         "gram": "g_CO2e",
@@ -398,7 +412,8 @@ def resolve_kgco2e_per_kg(
 
     agg_value, rep_claim, modules_summed, used_mods = resolved_agg
     unit_str = _normalize_gwp_unit_numerator(
-        (rep_claim.unit_canonical or rep_claim.unit_raw or "").strip()
+        (rep_claim.unit_canonical or rep_claim.unit_raw or "").strip(),
+        unit_raw=rep_claim.unit_raw,
     )
     declared_qty = Decimal("1")
     if "/" not in unit_str and extraction.declared_units:
@@ -712,7 +727,7 @@ def evaluate_pcfbench_split(
                         pages=shell_pages,
                     )
                     vlm_tables = transcribe_image_tables_with_vlm(
-                        pdf_path, shell_doc, env_file=env_file, max_pages=4
+                        pdf_path, shell_doc, env_file=env_file, max_pages=6
                     )
                     if not vlm_tables:
                         raise
@@ -811,21 +826,49 @@ def evaluate_pcfbench_split(
         fb_unit = str(safe_case.get("quantity_unit") or "") or None
         is_food = family == "food_beverages"
         try:
-            ext = extract(
-                parsed,
-                profile,
-                skill,
-                mcfg,
-                client=client,
-                repair_instruction=target_context,
-            )
-            pred_val, raw_unit, conv_used, conv_err = resolve_kgco2e_per_kg(
-                ext,
-                prefer_indicator=prefer_ind,
-                fallback_declared_unit=fb_unit,
-                allow_multi_subcolumn=is_food,
-                prefer_total_if_high_biogenic=is_food,
-            )
+            ext = None
+            pred_val, raw_unit, conv_used, conv_err = None, None, False, None
+            max_tries = 2 if (resolved.provider != "offline" and client_factory is None) else 1
+            for attempt_idx in range(max_tries):
+                instr = target_context
+                if attempt_idx > 0:
+                    instr = (
+                        target_context
+                        + " IMPORTANT RETRY: Copy exact numeric value_raw verbatim into text_excerpt "
+                        "for BOTH Upstream/A1 and Core/A3 so no cradle-to-gate stage is dropped."
+                    )
+                try:
+                    ext = extract(
+                        parsed,
+                        profile,
+                        skill,
+                        mcfg,
+                        client=client,
+                        repair_instruction=instr,
+                    )
+                    pred_val, raw_unit, conv_used, conv_err = resolve_kgco2e_per_kg(
+                        ext,
+                        prefer_indicator=prefer_ind,
+                        fallback_declared_unit=fb_unit,
+                        allow_multi_subcolumn=is_food,
+                        prefer_total_if_high_biogenic=is_food,
+                    )
+                    # Retry once if quarantine dropped a cradle-to-gate stage leaving only partial A1 or A3
+                    had_quarantined_lc = any(
+                        u.code == "LIFECYCLE_CLAIM_QUARANTINED" for u in ext.uncertainties
+                    )
+                    partial_stage = bool(raw_unit and (":A1]" in raw_unit or ":A3]" in raw_unit))
+                    if attempt_idx == 0 and max_tries > 1 and had_quarantined_lc and partial_stage:
+                        continue
+                    break
+                except Exception as attempt_exc:
+                    if (
+                        attempt_idx == 0
+                        and max_tries > 1
+                        and "timed out" in str(attempt_exc).casefold()
+                    ):
+                        continue
+                    raise
             # Option E retry: if Pass 1 extracted 0 numeric GWP values on a PDF without VLM tables,
             # transcribe top candidate pages with VLM and retry extraction once.
             if (
@@ -863,13 +906,16 @@ def evaluate_pcfbench_split(
                         prefer_total_if_high_biogenic=is_food,
                     )
             # Also compute alternate indicator (GWP-total vs GWP-fossil) for CV diagnostics only
-            other_ind = "GWP-total" if prefer_ind == "GWP-fossil" else "GWP-fossil"
-            alt_val, alt_unit, _, alt_err = resolve_kgco2e_per_kg(
-                ext,
-                prefer_indicator=other_ind,
-                fallback_declared_unit=fb_unit,
-                allow_multi_subcolumn=is_food,
-            )
+            if ext is not None:
+                other_ind = "GWP-total" if prefer_ind == "GWP-fossil" else "GWP-fossil"
+                alt_val, alt_unit, _, alt_err = resolve_kgco2e_per_kg(
+                    ext,
+                    prefer_indicator=other_ind,
+                    fallback_declared_unit=fb_unit,
+                    allow_multi_subcolumn=is_food,
+                )
+            else:
+                alt_val, alt_unit, alt_err = None, None, "No extraction"
             if alt_err is None and alt_val is not None:
                 alt_pred_note = f"{alt_val} ({alt_unit})"
 

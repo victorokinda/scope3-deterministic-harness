@@ -55,6 +55,31 @@ def test_numeric_claim_must_match_its_cited_excerpt() -> None:
         citation_ids=("c1",),
     )
     verify_numeric_evidence(claim, {"c1": citation})
+    # Verify decimal-equivalence grounding ("1.50E+00" vs "1.5" in excerpt) still rejects wrong values
+    cit_eq = SourceCitation(
+        citation_id="c_eq",
+        document_id="d1",
+        document_sha256="a" * 64,
+        source_artifact_id="parse-1",
+        page_number=1,
+        element_id="b1",
+        text_excerpt="GWP-fossil Upstream: 1.5 kg CO2e",
+    )
+    claim_eq = LifecycleClaim(
+        value_id="v_eq",
+        indicator_raw="GWP-fossil",
+        indicator_canonical="GWP-fossil",
+        module_raw="Upstream",
+        module_canonical="A1",
+        value_raw="1.50E+00",
+        value=Decimal("1.5"),
+        unit_raw="kg CO2e/kg",
+        unit_canonical="kg_CO2e/kg",
+        product_variant_id="variant-1",
+        scenario_id="scenario-1",
+        citation_ids=("c_eq",),
+    )
+    verify_numeric_evidence(claim_eq, {"c_eq": cit_eq})
     wrong = claim.model_copy(update={"value_raw": "1.43E+02", "value": Decimal("143")})
     with pytest.raises(ValueError, match="does not occur"):
         verify_numeric_evidence(wrong, {"c1": citation})

@@ -716,5 +716,6 @@ def test_multi_subcolumn_upstream_sum_and_gram_co2e_conversion() -> None:
     from src.evaluation.pcfbench_cv import _normalize_gwp_unit_numerator
 
     assert _normalize_gwp_unit_numerator("g/kg") == "g_CO2e/kg"
+    assert _normalize_gwp_unit_numerator("kg_CO2e/kg", unit_raw="g CO2 eq.") == "g_CO2e/kg"
     assert convert_activity(Decimal("886"), "g CO2 eq.", "kg_CO2e") == Decimal("0.886")
     assert "A1+A3" in (tag or "")
