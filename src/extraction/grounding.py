@@ -52,12 +52,18 @@ _LEADING_NUMBER_RE = re.compile(r"^\s*([+-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?)")
 _EMBEDDED_NUMBER_RE = re.compile(r"[+-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?")
 _NUMBER_WORDS: dict[str, Decimal] = {
     "one": Decimal("1"),
+    "single": Decimal("1"),
+    "a": Decimal("1"),
+    "an": Decimal("1"),
     "uno": Decimal("1"),
     "una": Decimal("1"),
     "un": Decimal("1"),
     "une": Decimal("1"),
     "eins": Decimal("1"),
     "two": Decimal("2"),
+    "three": Decimal("3"),
+    "four": Decimal("4"),
+    "five": Decimal("5"),
     "ten": Decimal("10"),
     "hundred": Decimal("100"),
     "thousand": Decimal("1000"),

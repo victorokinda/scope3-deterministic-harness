@@ -37,9 +37,11 @@ _GWP_PAGE_RE = re.compile(
     re.IGNORECASE,
 )
 _UNIT_SPEC_RE = re.compile(
-    r"(declared\s*unit|functional\s*unit|reference\s*flow|unità\s*dichiarata|"
-    r"unidad\s*declarada|density|densit|grammage|mass\s*per|kg/m2|g/m2|kg/m3|"
-    r"product\s*weight|net\s*weight|composition|composizione)",
+    r"(declared\s*unit|functional\s*unit|reference\s*(?:flow|unit)|product\s*unit|"
+    r"unit\s*of\s*declaration|unità\s*dichiarata|unidad\s*declarada|"
+    r"density|densit|grammage|mass\s*per|kg/m2|g/m2|kg/m3|"
+    r"product\s*weight|net\s*weight|composition|composizione|"
+    r"\b1\s*(?:m2|m²|m3|m³|kg|tonne|metric\s*ton|ft2|sq\s*ft|piece)\b)",
     re.IGNORECASE,
 )
 _DECIMAL_OR_SCI_RE = re.compile(r"[+-]?\d+[.,]\d+(?:[eE][+-]?\d+)?|\d+[eE][+-]\d+")
@@ -135,6 +137,8 @@ def _select_relevant_pages(document: ParsedDocument) -> set[int]:
     keep: set[int] = set()
     if document.pages:
         keep.add(document.pages[0].page_number)  # Always keep page 1 (cover/title)
+    if len(document.pages) >= 2:
+        keep.add(document.pages[1].page_number)  # Always keep page 2 (general info / declared unit)
     keep.update(derived_by_page.keys())  # Always keep any VLM/derived table pages
 
     unit_scores: list[tuple[int, int]] = []
@@ -171,7 +175,7 @@ def _select_relevant_pages(document: ParsedDocument) -> set[int]:
             )
             impact_scores.append((i_score, pno))
 
-    for _, pno in sorted(unit_scores, reverse=True)[:2]:
+    for _, pno in sorted(unit_scores, reverse=True)[:3]:
         keep.add(pno)
     top_impact = [pno for _, pno in sorted(impact_scores, reverse=True)[:4]]
     for pno in top_impact:

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from ..extraction.grounding import _reconcile_raw_decimal
 from ..models.verification import ValidationCheck, ValidationReport
 
 
@@ -106,14 +107,15 @@ def validate_extraction(
         raw, value = item.get("value_raw"), item.get("value")
         if value is not None:
             try:
-                raw_value, parsed_value = Decimal(str(raw)), Decimal(str(value))
+                parsed_value = Decimal(str(value))
+                raw_value = _reconcile_raw_decimal(str(raw), parsed_value)
                 numeric_ok = (
                     numeric_ok
                     and raw_value.is_finite()
                     and parsed_value.is_finite()
                     and raw_value == parsed_value
                 )
-            except (InvalidOperation, TypeError):
+            except (InvalidOperation, TypeError, ValueError):
                 numeric_ok = False
     checks.append(
         ValidationCheck(

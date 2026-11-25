@@ -48,3 +48,42 @@ def test_every_context_gate_fails_closed_when_fact_is_missing() -> None:
         ValidationContext(facts=dict.fromkeys(CONTEXT_GATES, True)),
     )
     assert all(complete.by_id(gate).passed for gate in CONTEXT_GATES)
+
+
+def test_numeric_fidelity_accepts_european_comma_scientific_notation() -> None:
+    report = validate_extraction(
+        {
+            "document_id": "doc-eu",
+            "document_sha256": "b" * 64,
+            "required_fields": ["lifecycle_values"],
+            "lifecycle_values": [
+                {"value": "56.3", "value_raw": "5,63E+01", "citation_ids": ["c1"]},
+                {"value": "1234.56", "value_raw": "1,234.56", "citation_ids": ["c1"]},
+            ],
+            "citations": [
+                {"citation_id": "c1", "document_id": "doc-eu", "document_sha256": "b" * 64}
+            ],
+        },
+        ValidationContext(facts=dict.fromkeys(CONTEXT_GATES, True)),
+    )
+    assert report.by_id("numeric_fidelity").passed
+    assert report.calculation_allowed
+
+
+def test_numeric_fidelity_rejects_mismatched_values() -> None:
+    report = validate_extraction(
+        {
+            "document_id": "doc-bad",
+            "document_sha256": "c" * 64,
+            "required_fields": ["lifecycle_values"],
+            "lifecycle_values": [
+                {"value": "56.4", "value_raw": "5,63E+01", "citation_ids": ["c1"]},
+            ],
+            "citations": [
+                {"citation_id": "c1", "document_id": "doc-bad", "document_sha256": "c" * 64}
+            ],
+        },
+        ValidationContext(facts=dict.fromkeys(CONTEXT_GATES, True)),
+    )
+    assert not report.by_id("numeric_fidelity").passed
+    assert not report.calculation_allowed
