@@ -44,6 +44,40 @@ class MockExtractionClient:
         return self.payload
 
 
+def _build_cache_friendly_messages(
+    system_prompt: str, request: dict[str, Any]
+) -> list[dict[str, str]]:
+    """Order static skill/profile/model rules before dynamic document for automatic prefix caching.
+
+    Placing static extraction rules in the system prefix enables automatic prompt-cache hits across
+    all documents sharing a skill, while placing `document` before `repair_instruction` lets retry
+    attempts cache-hit the entire system + document prefix.
+    """
+    static_contract = {
+        "model": request.get("model"),
+        "profile": request.get("profile"),
+        "skill": request.get("skill"),
+    }
+    system_content = (
+        system_prompt
+        + "\n\nEXTRACTION_CONTRACT_JSON:\n"
+        + json.dumps(static_contract, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    )
+    user_content = json.dumps(
+        {"document": request.get("document")},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    repair_instruction = request.get("repair_instruction")
+    if repair_instruction:
+        user_content = f"{user_content}\n\nINSTRUCTION:\n{repair_instruction}"
+    return [
+        {"role": "system", "content": system_content},
+        {"role": "user", "content": user_content},
+    ]
+
+
 class InstructorOpenAIClient:
     """Optional remote structured-output adapter; credentials never enter result metadata."""
 
@@ -71,30 +105,39 @@ class InstructorOpenAIClient:
             "max_retries": 2,
             "strict": False,
             "response_model": ExtractionPayload,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        request, sort_keys=True, ensure_ascii=False, separators=(",", ":")
-                    ),
-                },
-            ],
+            "messages": _build_cache_friendly_messages(system_prompt, request),
         }
         is_gemini_compat = bool(
             self.config.endpoint and "generativelanguage.googleapis.com" in self.config.endpoint
         )
         if self.config.seed is not None and not is_gemini_compat:
             inference_options["seed"] = self.config.seed
-        try:
-            response = self.client.chat.completions.create(**inference_options)
-        except Exception as exc:
-            if "seed" in inference_options and "seed" in str(exc).casefold():
-                inference_options.pop("seed", None)
+        if self.config.reasoning_effort is not None:
+            inference_options["reasoning_effort"] = self.config.reasoning_effort
+
+        # Gracefully strip optional parameters (reasoning_effort / seed) if rejected by a provider
+        for _ in range(3):
+            try:
                 response = self.client.chat.completions.create(**inference_options)
-            else:
-                raise
-        return response.model_dump(mode="json")
+                return response.model_dump(mode="json")
+            except Exception as exc:
+                err_lower = str(exc).casefold()
+                stripped = False
+                if "reasoning_effort" in inference_options and (
+                    "reasoning_effort" in err_lower
+                    or "reasoning effort" in err_lower
+                    or "thinking" in err_lower
+                    or "unrecognized" in err_lower
+                    or "unknown parameter" in err_lower
+                ):
+                    inference_options.pop("reasoning_effort", None)
+                    stripped = True
+                if "seed" in inference_options and "seed" in err_lower:
+                    inference_options.pop("seed", None)
+                    stripped = True
+                if not stripped:
+                    raise
+        raise RuntimeError("extraction failed after parameter fallback")
 
 
 def extract(
@@ -339,7 +382,11 @@ def extract(
             "model_id": model_config.model_id,
             "model_version_or_digest": model_config.model_version,
             "prompt_sha256": prompt_hash(),
-            "inference_parameters": {"temperature": Decimal("0"), "seed": model_config.seed},
+            "inference_parameters": {
+                "temperature": Decimal("0"),
+                "seed": model_config.seed,
+                "reasoning_effort": model_config.reasoning_effort,
+            },
             "generated_at": datetime.now(UTC),
             "attempt_number": 1,
             **selected,

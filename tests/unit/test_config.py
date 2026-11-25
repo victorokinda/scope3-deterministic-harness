@@ -120,3 +120,115 @@ def test_dotenv_expands_exported_shell_var_references(
     env_unset.write_text("OPENAI_API_KEY=${UNSET_KEY_VAR}\n", encoding="utf-8")
     prof_unset = resolve_model_for_role("default", env_file=env_unset)
     assert prof_unset.api_key is None
+
+
+def test_reasoning_effort_vision_role_prefix_cache_and_mega_epd_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.extraction.client import _build_cache_friendly_messages
+    from src.extraction.parsers import MAX_COMPACT_DOC_CHARS, _compact_document_for_llm
+    from src.ingestion.parsers import (
+        LayoutBlock,
+        LayoutTable,
+        ParsedDocument,
+        ParsedPage,
+        TableCell,
+    )
+
+    for var in ("SCOPE3_REASONING_EFFORT", "VISION_MODEL_ID", "VISION_REASONING_EFFORT"):
+        monkeypatch.delenv(var, raising=False)
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "SCOPE3_MODEL_PROVIDER=openai-compatible\n"
+        "SCOPE3_MODEL_ID=deepseek-flash\n"
+        "VISION_MODEL_ID=qwen3-vl-plus\n"
+        "VISION_REASONING_EFFORT=medium\n"
+        "OPENAI_API_KEY=sk-test\n"
+        "OPENAI_BASE_URL=https://api.example.local/v1\n",
+        encoding="utf-8",
+    )
+    default_prof = resolve_model_for_role("default", env_file=env_file)
+    assert default_prof.reasoning_effort == "low"
+    assert default_prof.to_model_config().reasoning_effort == "low"
+
+    vision_prof = resolve_model_for_role("vision", env_file=env_file)
+    assert vision_prof.model_id == "qwen3-vl-plus"
+    assert vision_prof.reasoning_effort == "medium"
+
+    with pytest.raises(ValidationError):
+        ModelConfig(
+            provider="openai",
+            model_id="gpt-5-mini",
+            model_version="2026-01",
+            reasoning_effort="turbo",
+        )
+
+    # Prefix-cache layout: identical system prefix across docs + identical document prefix across retries
+    m1 = _build_cache_friendly_messages(
+        "SYS",
+        {
+            "model": {"model_id": "m"},
+            "profile": {"purpose": "p"},
+            "skill": {"skill_id": "construction_epd"},
+            "document": {"document_id": "doc-1", "pages": [{"page": 1, "text": "A"}]},
+            "repair_instruction": "Hint 1",
+        },
+    )
+    m2 = _build_cache_friendly_messages(
+        "SYS",
+        {
+            "model": {"model_id": "m"},
+            "profile": {"purpose": "p"},
+            "skill": {"skill_id": "construction_epd"},
+            "document": {"document_id": "doc-2", "pages": [{"page": 1, "text": "B"}]},
+            "repair_instruction": "Hint 2",
+        },
+    )
+    m1_retry = _build_cache_friendly_messages(
+        "SYS",
+        {
+            "model": {"model_id": "m"},
+            "profile": {"purpose": "p"},
+            "skill": {"skill_id": "construction_epd"},
+            "document": {"document_id": "doc-1", "pages": [{"page": 1, "text": "A"}]},
+            "repair_instruction": "Retry fix",
+        },
+    )
+    assert m1[0]["content"] == m2[0]["content"]
+    doc_prefix = m1[1]["content"].split("\n\nINSTRUCTION:\n", 1)[0]
+    assert m1_retry[1]["content"].startswith(doc_prefix)
+
+    # Mega-EPD cap: 40 pages with 40 PyMuPDF derived tables stay bounded <= MAX_COMPACT_DOC_CHARS
+    big_pages = tuple(
+        ParsedPage(
+            page_number=i,
+            width="612",
+            height="792",
+            rotation=0,
+            blocks=(LayoutBlock(f"b-{i}", "text", f"Page {i} GWP-total A1-A3 " + ("x" * 2500), i),),
+            tables=(),
+        )
+        for i in range(1, 41)
+    )
+    big_derived = tuple(
+        LayoutTable(
+            table_id=f"pymupdf-t-{i}",
+            page_number=i,
+            cells=(TableCell(f"c-{i}-0", "GWP-total 1.23E+02 " + ("y" * 2000), 0, 0),),
+        )
+        for i in range(1, 41)
+    )
+    mega_doc = ParsedDocument(
+        document_id="mega-concrete",
+        document_sha256="a" * 64,
+        parser_name="pymupdf",
+        parser_version="1.0",
+        configuration={},
+        pages=big_pages,
+        derived_tables=big_derived,
+    )
+    compact = _compact_document_for_llm(mega_doc)
+    assert compact["total_pages"] == 40
+    assert compact["omitted_pages"] > 20
+    assert len(str(compact)) < MAX_COMPACT_DOC_CHARS + 2000

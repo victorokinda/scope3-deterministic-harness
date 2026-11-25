@@ -124,6 +124,9 @@ def _dedupe_blocks_against_tables(blocks: tuple[Any, ...], tables: list[Any]) ->
     return "\n".join(kept_lines)
 
 
+MAX_COMPACT_DOC_CHARS = 60_000
+
+
 def _select_relevant_pages(document: ParsedDocument) -> set[int]:
     """Deterministically score & select cover/unit/impact-table pages on long EPDs (>6 pages)."""
     all_page_nums = {p.page_number for p in document.pages}
@@ -131,15 +134,24 @@ def _select_relevant_pages(document: ParsedDocument) -> set[int]:
         return all_page_nums
 
     derived_by_page: dict[int, list[Any]] = {}
+    vlm_derived_pages: set[int] = set()
     for dtbl in document.derived_tables:
-        derived_by_page.setdefault(int(dtbl.page_number), []).append(dtbl)
+        pno = int(dtbl.page_number)
+        derived_by_page.setdefault(pno, []).append(dtbl)
+        if str(getattr(dtbl, "table_id", "")).startswith("vlm-"):
+            vlm_derived_pages.add(pno)
 
     keep: set[int] = set()
     if document.pages:
         keep.add(document.pages[0].page_number)  # Always keep page 1 (cover/title)
     if len(document.pages) >= 2:
         keep.add(document.pages[1].page_number)  # Always keep page 2 (general info / declared unit)
-    keep.update(derived_by_page.keys())  # Always keep any VLM/derived table pages
+    # Only unconditionally keep VLM-transcribed tables (or small <=4-page derived sets);
+    # large PyMuPDF derived-table sets (e.g. 100-page concrete mix catalogs) must be scored normally.
+    if vlm_derived_pages:
+        keep.update(vlm_derived_pages)
+    elif len(derived_by_page) <= 4:
+        keep.update(derived_by_page.keys())
 
     unit_scores: list[tuple[int, int]] = []
     impact_scores: list[tuple[int, int]] = []
@@ -194,22 +206,66 @@ def _select_relevant_pages(document: ParsedDocument) -> set[int]:
                 if len(re.findall(r"[+-]?\d+[.,]\d+[eE][+-]?\d+", nxt_txt)) >= 6:
                     keep.add(nxt)
 
-    # Safety fallback: if no high-confidence numeric GWP page was scored, include regex matches
+    # Safety fallback: if no high-confidence numeric GWP page was scored, include top regex matches
     if not impact_scores:
         keep.update(pno for pno in all_page_nums if pno <= 3)
-        keep.update(regex_fallback)
+        keep.update(sorted(regex_fallback)[:6])
 
     return keep
 
 
-def _compact_document_for_llm(document: ParsedDocument) -> dict[str, Any]:
-    """Compress ParsedDocument via Option A (Markdown tables + dedup) & Option B (page scoring)."""
+def _entry_char_size(entry: dict[str, Any]) -> int:
+    size = len(str(entry.get("text", "")))
+    for tbl in entry.get("tables", ()):
+        size += len(str(tbl.get("md", ""))) + len(str(tbl.get("id", ""))) + 20
+    return size + 32
+
+
+def _truncate_page_entry(entry: dict[str, Any], budget: int) -> dict[str, Any] | None:
+    """Trim oversized page text/tables to fit remaining character budget."""
+    if budget < 250:
+        return None
+    out: dict[str, Any] = {"page": entry["page"]}
+    remaining = budget - 48
+    text = str(entry.get("text", ""))
+    tables = list(entry.get("tables", ()))
+    if tables:
+        text_cap = min(len(text), max(400, remaining // 3))
+    else:
+        text_cap = remaining
+    if len(text) > text_cap:
+        out["text"] = text[: max(text_cap - 18, 0)] + " ... [truncated]"
+    else:
+        out["text"] = text
+    remaining -= len(out["text"])
+    kept_tables: list[dict[str, str]] = []
+    for tbl in tables:
+        if remaining < 120:
+            break
+        md = str(tbl.get("md", ""))
+        if len(md) > remaining - 32:
+            md = md[: max(remaining - 50, 0)] + "\n... [truncated]"
+        kept_tables.append({"id": str(tbl.get("id", "")), "md": md})
+        remaining -= len(md) + 24
+    if kept_tables:
+        out["tables"] = kept_tables
+    return out
+
+
+def _compact_document_for_llm(
+    document: ParsedDocument,
+    *,
+    max_chars: int = MAX_COMPACT_DOC_CHARS,
+) -> dict[str, Any]:
+    """Compress ParsedDocument via Markdown tables, page scoring, and a hard character cap."""
     selected_pages = _select_relevant_pages(document)
     derived_by_page: dict[int, list[Any]] = {}
     for dtbl in document.derived_tables:
         derived_by_page.setdefault(int(dtbl.page_number), []).append(dtbl)
 
-    pages_compact = []
+    pages_compact: list[dict[str, Any]] = []
+    used_chars = 0
+    truncated = False
     for page in document.pages:
         if page.page_number not in selected_pages:
             continue
@@ -226,13 +282,30 @@ def _compact_document_for_llm(document: ParsedDocument) -> dict[str, Any]:
         }
         if md_tables:
             entry["tables"] = md_tables
-        pages_compact.append(entry)
 
-    return {
+        entry_size = _entry_char_size(entry)
+        if used_chars + entry_size <= max_chars:
+            pages_compact.append(entry)
+            used_chars += entry_size
+        else:
+            trimmed = _truncate_page_entry(entry, max_chars - used_chars)
+            if trimmed is not None:
+                pages_compact.append(trimmed)
+                used_chars += _entry_char_size(trimmed)
+            truncated = True
+            break
+
+    result: dict[str, Any] = {
         "document_id": document.document_id,
         "document_sha256": document.document_sha256,
+        "total_pages": len(document.pages),
         "pages": pages_compact,
     }
+    omitted = len(document.pages) - len(pages_compact)
+    if omitted > 0 or truncated:
+        result["omitted_pages"] = omitted
+        result["prompt_truncated"] = truncated
+    return result
 
 
 def _compact_skill_for_llm(skill: ClimateSkill) -> dict[str, Any]:

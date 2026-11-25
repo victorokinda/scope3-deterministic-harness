@@ -19,7 +19,7 @@ _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za
 ROLE_MODEL_ENV_KEYS: dict[str, tuple[str, ...]] = {
     "default": ("SCOPE3_MODEL_ID",),
     "optimize": ("SCOPE3_MODEL_ID",),
-    "vision": ("SCOPE3_MODEL_ID",),
+    "vision": ("VISION_MODEL_ID", "SCOPE3_MODEL_ID"),
     "frontier": ("FRONTIER_MODEL_ID", "SCOPE3_MODEL_ID"),
     "mid": ("MIDTIER_MODEL_ID", "SCOPE3_MODEL_ID"),
     "budget": ("BUDGETTIER_MODEL_ID", "SCOPE3_MODEL_ID"),
@@ -28,7 +28,7 @@ ROLE_MODEL_ENV_KEYS: dict[str, tuple[str, ...]] = {
 ROLE_OVERRIDE_PREFIX: dict[str, str] = {
     "default": "SCOPE3",
     "optimize": "SCOPE3",
-    "vision": "SCOPE3",
+    "vision": "VISION",
     "frontier": "FRONTIER",
     "mid": "MIDTIER",
     "budget": "BUDGETTIER",
@@ -103,6 +103,7 @@ class ResolvedModelProfile:
     api_key: SecretStr | None
     temperature: Decimal = Decimal("0.0")
     seed: int | None = 42
+    reasoning_effort: str | None = "low"
 
     def to_model_config(self) -> ModelConfig:
         provider = "mock" if self.provider == "offline" else self.provider
@@ -112,6 +113,7 @@ class ResolvedModelProfile:
             model_version=self.model_version,
             temperature=self.temperature,
             seed=self.seed,
+            reasoning_effort=None if provider == "mock" else self.reasoning_effort,
             api_key=self.api_key,
             endpoint=self.endpoint,
         )
@@ -124,6 +126,7 @@ class ResolvedModelProfile:
             "model_id": self.model_id,
             "model_version": self.model_version,
             "endpoint": self.endpoint,
+            "reasoning_effort": self.reasoning_effort,
             "api_key_configured": self.api_key is not None,
         }
 
@@ -193,6 +196,7 @@ def resolve_model_for_role(
             model_version=final_version,
             endpoint=None,
             api_key=None,
+            reasoning_effort=None,
         )
 
     final_model_id = resolved_model_id or "offline-heuristic"
@@ -204,6 +208,10 @@ def resolve_model_for_role(
     seed_raw = (env.get("SCOPE3_MODEL_SEED") or "42").strip()
     seed = int(seed_raw) if seed_raw.isdigit() else None
     temp_raw = (env.get("SCOPE3_MODEL_TEMPERATURE") or "0.0").strip()
+    effort_raw = (
+        _first_nonempty(env, (f"{prefix}_REASONING_EFFORT", "SCOPE3_REASONING_EFFORT")) or "low"
+    ).casefold()
+    reasoning_effort = None if effort_raw in {"default", "off", "unset"} else effort_raw
 
     return ResolvedModelProfile(
         role=role_key,
@@ -214,6 +222,7 @@ def resolve_model_for_role(
         api_key=resolved_key,
         temperature=Decimal(temp_raw),
         seed=seed,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -320,6 +329,7 @@ class Settings(BaseSettings):
     model_api_key: SecretStr | None = None
     model_temperature: Decimal = Decimal("0.0")
     model_seed: int | None = 42
+    reasoning_effort: str | None = "low"
     hitl_threshold: Decimal = Decimal("0.90")
     log_level: str = "INFO"
 
@@ -334,6 +344,7 @@ class Settings(BaseSettings):
             model_version=version,
             temperature=self.model_temperature,
             seed=self.model_seed,
+            reasoning_effort=self.reasoning_effort,
             api_key=self.model_api_key,
         )
 
