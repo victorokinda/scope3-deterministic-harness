@@ -23,12 +23,14 @@ def _init_session(cfg: dict) -> None:
     app_cfg = cfg["app"]
     defaults = cfg["defaults"]
     env_profile = resolve_model_for_role("default")
+    vision_profile = resolve_model_for_role("vision")
     st.session_state.setdefault("db_path", str(Path(app_cfg["default_db_path"]).expanduser()))
     st.session_state.setdefault("project_id", app_cfg["default_project_id"])
     st.session_state.setdefault("project_name", app_cfg["default_project_name"])
     st.session_state.setdefault("run_mode", "default")
     st.session_state.setdefault("parser_choice", defaults["parser"])
     st.session_state.setdefault("enable_chart_vlm", bool(defaults["enable_chart_vlm"]))
+    st.session_state.setdefault("vision_model_id", vision_profile.model_id)
     st.session_state.setdefault("model_provider", env_profile.provider)
     st.session_state.setdefault("model_id", env_profile.model_id)
     st.session_state.setdefault("model_version", env_profile.model_version)

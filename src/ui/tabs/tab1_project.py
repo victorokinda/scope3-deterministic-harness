@@ -41,7 +41,8 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
             st.caption(
                 f"Gateway: `{env_info['base_url']}` | "
                 f"API key: **{'Configured' if env_info['api_key_configured'] else 'Missing'}** | "
-                f"Default/Optimize/Vision: `{env_info['default_model_id']}`"
+                f"Default KIE: `{env_info['default_model_id']}` | "
+                f"Vision VLM: `{env_info['vision_model_id']}`"
             )
             st.caption(
                 f"Capstone tiers — Frontier: `{env_info['frontier_model_id']}` | "
@@ -92,6 +93,12 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                 "Enable multimodal VLM fallback for pages with charts",
                 value=st.session_state["enable_chart_vlm"],
                 key="cfg_chart_vlm",
+            )
+            vision_model_id = st.text_input(
+                "Vision VLM model ID (override .env VISION_MODEL_ID)",
+                value=st.session_state.get("vision_model_id", st.session_state["model_id"]),
+                placeholder="Blank uses active KIE model or .env VISION_MODEL_ID",
+                key="cfg_vision_model_id",
             )
         with col2:
             provider_options = defaults["provider_options"]
@@ -165,6 +172,7 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
             st.session_state["db_path"] = db_path.strip()
             st.session_state["parser_choice"] = parser_choice
             st.session_state["enable_chart_vlm"] = enable_chart_vlm
+            st.session_state["vision_model_id"] = vision_model_id.strip()
             st.session_state["model_provider"] = model_provider
             st.session_state["model_id"] = model_id.strip()
             st.session_state["model_endpoint"] = model_endpoint.strip()

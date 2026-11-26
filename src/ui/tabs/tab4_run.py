@@ -91,6 +91,8 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                         api_key_env=st.session_state["api_key_env"] or None,
                         hitl_threshold=Decimal(str(st.session_state["hitl_threshold"])),
                         reporting_year=int(st.session_state["reporting_year"]),
+                        enable_chart_vlm=bool(st.session_state.get("enable_chart_vlm", False)),
+                        vision_model_id=st.session_state.get("vision_model_id") or None,
                     ),
                     on_event=on_event,
                 )

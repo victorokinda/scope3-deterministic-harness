@@ -309,6 +309,36 @@ class HarnessDB:
             )
         return self.get_document(document_id), True  # type: ignore[return-value]
 
+    def update_document_vlm(
+        self,
+        document_id: str,
+        *,
+        parsed: dict[str, Any],
+        chart_findings: list[dict[str, Any]],
+        provenance: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Persist VLM chart findings and derived_tables onto an existing cached document."""
+        with self._connect() as conn:
+            if provenance is not None:
+                conn.execute(
+                    """
+                    UPDATE documents
+                    SET parsed_json = ?, chart_findings_json = ?, provenance_json = ?
+                    WHERE document_id = ?
+                    """,
+                    (_dumps(parsed), _dumps(chart_findings), _dumps(provenance), document_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE documents
+                    SET parsed_json = ?, chart_findings_json = ?
+                    WHERE document_id = ?
+                    """,
+                    (_dumps(parsed), _dumps(chart_findings), document_id),
+                )
+        return self.get_document(document_id)
+
     def list_documents(self, *, include_parsed: bool = True) -> list[dict[str, Any]]:
         cols = (
             "*"

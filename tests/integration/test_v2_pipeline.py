@@ -257,3 +257,253 @@ def test_packaged_purchase_units_and_bare_kg_co2e_composition(tmp_path: Path) ->
     # 10 bags * 50 lb/bag * 0.45359237 kg/lb * (56.3 / 100 kg_CO2e/kg) = 127.686252155 kg CO2e
     expected = Decimal("500") * Decimal("0.45359237") * (Decimal("56.3") / Decimal("100"))
     assert abs(Decimal(summary["total_supplier_kg_co2e"]) - expected) < Decimal("1e-9")
+
+
+def test_vlm_chart_enrichment_and_deterministic_it_pcf_manufacturing_share(
+    tmp_path: Path,
+) -> None:
+    import pymupdf
+    from src.extraction.client import MockExtractionClient
+    from src.ingestion.pipeline import enrich_cached_document_with_vlm
+    from src.pipeline.v2_runner import _extract_deterministic_manufacturing_share
+
+    # 1. Verify deterministic pie-chart slice classification (Dell, Lenovo PAIA, Apple, and invalid sum)
+    dell_share = _extract_deterministic_manufacturing_share(
+        [
+            {
+                "page_number": 1,
+                "status": "extracted",
+                "model": "test-vlm",
+                "charts": [
+                    {
+                        "chart_type": "pie",
+                        "title": "Total Carbon Footprint",
+                        "unit": "%",
+                        "series": [
+                            {"label": "1. Manufacturing", "value": "73.8%", "percentage": "73.8%"},
+                            {"label": "2. Transportation", "value": "3.7%", "percentage": "3.7%"},
+                            {"label": "3. Use", "value": "20.9%", "percentage": "20.9%"},
+                            {"label": "4. End-of-life", "value": "1.5%", "percentage": "1.5%"},
+                        ],
+                    }
+                ],
+            }
+        ]
+    )
+    assert dell_share is not None and dell_share["manufacturing_share_pct"] == Decimal("73.8")
+
+    lenovo_share = _extract_deterministic_manufacturing_share(
+        [
+            {
+                "page_number": 1,
+                "status": "extracted",
+                "model": "test-vlm",
+                "charts": [
+                    {
+                        "chart_type": "pie",
+                        "title": "Life Cycle Detail",
+                        "unit": "%",
+                        "series": [
+                            {"label": "Transport", "value": "3%", "percentage": "3%"},
+                            {"label": "EoL", "value": "0%", "percentage": "0%"},
+                            {"label": "Mainboard", "value": "6%", "percentage": "6%"},
+                            {"label": "HDD", "value": "2%", "percentage": "2%"},
+                            {"label": "Hardware use only", "value": "89%", "percentage": "89%"},
+                        ],
+                    }
+                ],
+            }
+        ]
+    )
+    assert lenovo_share is not None and lenovo_share["manufacturing_share_pct"] == Decimal("8")
+
+    apple_share = _extract_deterministic_manufacturing_share(
+        [
+            {
+                "page_number": 2,
+                "status": "extracted",
+                "model": "test-vlm",
+                "charts": [
+                    {
+                        "chart_type": "pie",
+                        "title": "Net GHG emissions",
+                        "unit": "kg CO2e",
+                        "series": [
+                            {
+                                "label": "Production: Materials and Process Emissions",
+                                "value": "38%",
+                                "percentage": "38%",
+                            },
+                            {
+                                "label": "Production: Electricity",
+                                "value": "24%",
+                                "percentage": "24%",
+                            },
+                            {
+                                "label": "Renewable Energy Emissions",
+                                "value": "1%",
+                                "percentage": "1%",
+                            },
+                            {"label": "Transportation", "value": "10%", "percentage": "10%"},
+                            {
+                                "label": "Electricity for Product Use",
+                                "value": "27%",
+                                "percentage": "27%",
+                            },
+                            {
+                                "label": "End-of-Life Processing",
+                                "value": "<1%",
+                                "percentage": "<1%",
+                            },
+                        ],
+                    }
+                ],
+            }
+        ]
+    )
+    assert apple_share is not None and apple_share["manufacturing_share_pct"] == Decimal("62")
+
+    # Reject charts whose percentages do not sum near 100%
+    assert (
+        _extract_deterministic_manufacturing_share(
+            [
+                {
+                    "page_number": 1,
+                    "status": "extracted",
+                    "charts": [
+                        {
+                            "series": [
+                                {"label": "Manufacturing", "percentage": "40%"},
+                                {"label": "Use", "percentage": "20%"},
+                            ]
+                        }
+                    ],
+                }
+            ]
+        )
+        is None
+    )
+
+    # 2. Cached PDF with detected_not_extracted gets enriched with VLM + grounded derived_tables
+    db = HarnessDB(tmp_path / "it_vlm.db")
+    pdf_path = tmp_path / "lenovo-thinksystem-sr630-pcf.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        "Lenovo Product Carbon Footprint (PCF) Information Sheet\n"
+        "Product Carbon Footprint Value: 14064 kg of CO2e\n"
+        "Life Cycle Detail by Component & Life Stage (Pie Chart): 89% Use\n",
+    )
+    # Draw >25 shapes so chart detector sees vector pie chart
+    for i in range(30):
+        page.draw_line((72 + i, 200), (72 + i, 240))
+    doc.save(pdf_path)
+    doc.close()
+
+    # First ingest WITHOUT VLM -> cached with detected_not_extracted
+    ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf", enable_chart_vlm=False)
+    doc_row = db.get_document(ing.document_id)
+    assert doc_row is not None
+    assert doc_row["chart_findings"][0]["status"] == "detected_not_extracted"
+
+    class _FakeChartReader:
+        def read_chart_page(self, *, page_number: int, png_bytes: bytes, page_text: str) -> dict:
+            _ = png_bytes, page_text
+            return {
+                "page_number": page_number,
+                "status": "extracted",
+                "model": "fake-vlm",
+                "charts": [
+                    {
+                        "chart_type": "pie",
+                        "title": "Life Cycle Detail (Pie Chart)",
+                        "unit": "%",
+                        "series": [
+                            {"label": "Transport", "value": "3%", "percentage": "3%"},
+                            {"label": "Mainboard", "value": "6%", "percentage": "6%"},
+                            {"label": "HDD", "value": "2%", "percentage": "2%"},
+                            {"label": "Hardware use only", "value": "89%", "percentage": "89%"},
+                        ],
+                    }
+                ],
+            }
+
+    enriched = enrich_cached_document_with_vlm(doc_row, db, chart_reader=_FakeChartReader())
+    assert enriched["chart_findings"][0]["status"] == "extracted"
+    assert any(
+        str(t.get("table_id", "")).startswith("vlm-chart-")
+        for t in enriched["parsed"].get("derived_tables", [])
+    )
+
+    # 3. End-to-end deterministic calculation: 2 servers * 14064 kg CO2e * 8% mfg = 2250.24 kg CO2e
+    ledger_csv = tmp_path / "it_ledger.csv"
+    ledger_csv.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"IT-1,Lenovo ThinkSystem SR630,2,server,16000,USD,{ing.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    def _it_mock_factory(d_row: dict) -> MockExtractionClient:
+        return MockExtractionClient(
+            {
+                "report_title": "Lenovo ThinkSystem SR630 PCF",
+                "product_variants": [
+                    {"variant_id": "v1", "product_name_raw": "SR630", "citation_ids": ["c1"]}
+                ],
+                "declared_units": [],
+                "lifecycle_values": [
+                    {
+                        "value_id": "val-1",
+                        "indicator_raw": "Product Carbon Footprint",
+                        "indicator_canonical": "GWP-total",
+                        "module_raw": "cradle-to-grave",
+                        "module_canonical": "cradle-to-grave",
+                        "value_raw": "14064",
+                        "value": "14064",
+                        "unit_raw": "kg of CO2e",
+                        "unit_canonical": "kg_CO2e",
+                        "product_variant_id": "v1",
+                        "scenario_id": "s1",
+                        "reported_method": "PAIA",
+                        "boundary_raw": "cradle_to_grave",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    }
+                ],
+                "citations": [
+                    {
+                        "citation_id": "c1",
+                        "document_id": d_row["document_id"],
+                        "document_sha256": d_row["sha256"],
+                        "source_artifact_id": "a1",
+                        "page_number": 1,
+                        "element_id": "p1-b0",
+                        "text_excerpt": "Product Carbon Footprint Value: 14064 kg of CO2e",
+                    }
+                ],
+                "uncertainties": [
+                    {
+                        "code": "CRADLE_TO_GRAVE_TOTAL",
+                        "severity": "medium",
+                        "message": "Report states total cradle-to-grave value only in text.",
+                        "affected_field_paths": ["/lifecycle_values"],
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "composite_confidence": "0.95",
+                "validation_status": "needs_review",
+            }
+        )
+
+    summary = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+        client_factory=_it_mock_factory,
+    )
+    assert summary["supplier_specific_calculated"] == 1
+    assert summary["hitl_flagged"] == 0
+    expected_kg = Decimal("2") * Decimal("14064") * Decimal("0.08")
+    assert abs(Decimal(summary["total_supplier_kg_co2e"]) - expected_kg) < Decimal("1e-9")

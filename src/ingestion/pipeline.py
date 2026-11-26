@@ -22,7 +22,9 @@ SUPPORTED_DOC_SUFFIXES = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 CHART_CUES = re.compile(
-    r"\b(pie\s*chart|bar\s*chart|chart|figure\s*\d|breakdown|lifecycle\s*stage|%\s*of\s*total)\b",
+    r"\b(pie\s*chart|bar\s*chart|chart|figure\s*\d|breakdown|lifecycle\s*stage|"
+    r"life\s*cycle\s*detail|%\s*of\s*total|product\s*carbon\s*and\s*material\s*footprint|"
+    r"carbon\s*footprint\s*breakdown)\b",
     re.IGNORECASE,
 )
 
@@ -66,30 +68,57 @@ class OpenAIVisionChartReader:
             }
         from openai import OpenAI
 
-        client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+        client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=90.0)
         b64 = base64.b64encode(png_bytes).decode("ascii")
         prompt = (
             "Extract all pie charts and bar charts on this EPD/PCF/PER page as strict JSON with keys: "
-            "{'charts': [{'chart_type': 'pie'|'bar'|'other', 'title': str, 'unit': str, "
-            "'series': [{'label': str, 'value': str, 'percentage': str|null}]}]}. "
-            "Do NOT calculate or sum values; transcribe only what is visually shown."
+            '{"charts": [{"chart_type": "pie"|"bar"|"other", "title": str, "unit": str, '
+            '"series": [{"label": str, "value": str, "percentage": str|null}]}]}. '
+            "Do NOT calculate or sum values; transcribe only what is visually shown. "
+            'If no chart with numeric values/percentages is present, return {"charts": []}.'
         )
-        response = client.chat.completions.create(
-            model=self.model,
-            temperature=0,
-            response_format={"type": "json_object"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
-                    ],
+        msg_payload: list[dict[str, Any]] = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                ],
+            }
+        ]
+        try:
+            response = client.chat.completions.create(
+                model=self.model,
+                temperature=0,
+                response_format={"type": "json_object"},
+                messages=msg_payload,  # type: ignore[arg-type]
+            )
+        except Exception as exc:
+            if "response_format" in str(exc).casefold() or "json_object" in str(exc).casefold():
+                response = client.chat.completions.create(
+                    model=self.model,
+                    temperature=0,
+                    messages=msg_payload,  # type: ignore[arg-type]
+                )
+            else:
+                return {
+                    "page_number": page_number,
+                    "status": "vlm_error",
+                    "model": self.model,
+                    "charts": [],
+                    "note": f"Chart VLM error: {exc}",
                 }
-            ],
-        )
-        content = response.choices[0].message.content or "{}"
-        parsed = json.loads(content)
+        content = _strip_json_fences(response.choices[0].message.content or "{}")
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError as exc:
+            return {
+                "page_number": page_number,
+                "status": "vlm_parse_error",
+                "model": self.model,
+                "charts": [],
+                "note": f"Chart VLM returned invalid JSON: {exc}",
+            }
         return {
             "page_number": page_number,
             "status": "extracted",
@@ -333,11 +362,65 @@ def infer_document_category(filename: str, text_sample: str) -> str:
     return "construction_epd"
 
 
+def chart_findings_to_derived_tables(
+    chart_findings: list[dict[str, Any]],
+) -> tuple[LayoutTable, ...]:
+    """Convert extracted VLM chart findings into groundable LayoutTable records."""
+    tables: list[LayoutTable] = []
+    for finding in chart_findings:
+        if finding.get("status") != "extracted":
+            continue
+        pno = int(finding.get("page_number") or 1)
+        for c_idx, chart in enumerate(finding.get("charts") or [], start=1):
+            if not isinstance(chart, dict):
+                continue
+            series = chart.get("series") or []
+            if not series:
+                continue
+            title = str(chart.get("title") or f"Chart {c_idx}")
+            unit = str(chart.get("unit") or "")
+            headers = ("Chart", "Stage / Component", "Value", "Percentage")
+            rows: list[tuple[str, str, str, str]] = [headers]
+            for item in series:
+                if not isinstance(item, dict):
+                    continue
+                label = str(item.get("label") or "").strip()
+                val = str(item.get("value") or "").strip()
+                pct = str(item.get("percentage") or "").strip()
+                if not label and not val and not pct:
+                    continue
+                val_with_unit = f"{val} {unit}".strip() if unit and unit not in val else val
+                rows.append((title, label, val_with_unit, pct))
+            if len(rows) <= 1:
+                continue
+            cells: list[TableCell] = []
+            for r_idx, row_vals in enumerate(rows):
+                for col_idx, cell_text in enumerate(row_vals):
+                    cells.append(
+                        TableCell(
+                            cell_id=f"vlm-chart-p{pno}-t{c_idx}-r{r_idx}-c{col_idx}",
+                            text=cell_text,
+                            row_index=r_idx,
+                            column_index=col_idx,
+                        )
+                    )
+            tables.append(
+                LayoutTable(
+                    table_id=f"vlm-chart-p{pno}-t{c_idx}",
+                    page_number=pno,
+                    cells=tuple(cells),
+                    header_rows=(headers,),
+                )
+            )
+    return tuple(tables)
+
+
 def detect_and_read_charts(
     pdf_path: Path,
     *,
     enable_vlm: bool = False,
     chart_reader: ChartReader | None = None,
+    category: str | None = None,
 ) -> tuple[list[int], list[dict[str, Any]]]:
     """Detect pages with embedded chart visuals/cues; invoke VLM only on those pages when enabled."""
     import pymupdf
@@ -350,9 +433,18 @@ def detect_and_read_charts(
         for idx, page in enumerate(doc, start=1):
             text = page.get_text("text") or ""
             has_images = len(page.get_images(full=False)) > 0
-            has_drawings = len(page.get_drawings()) > 25
+            drawings_count = len(page.get_drawings())
+            has_drawings = drawings_count > 25
             has_cue = bool(CHART_CUES.search(text))
-            if (has_images or has_drawings) and has_cue:
+            # IT equipment PCFs/PERs (e.g. Apple PER p.2, Dell/Lenovo p.1) frequently embed
+            # vector pie charts with percentages alongside carbon footprint headings.
+            is_it_visual_page = (
+                category == "it_equipment_pcf"
+                and idx <= 2
+                and (has_images or drawings_count >= 10)
+                and ("%" in text or "carbon" in text.casefold() or "ghg" in text.casefold())
+            )
+            if ((has_images or has_drawings) and has_cue) or is_it_visual_page:
                 chart_pages.append(idx)
                 if reader is not None:
                     pix = page.get_pixmap(dpi=150)
@@ -370,6 +462,64 @@ def detect_and_read_charts(
                         }
                     )
     return chart_pages, findings
+
+
+def enrich_cached_document_with_vlm(
+    doc_row: dict[str, Any],
+    db: HarnessDB,
+    *,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    env_file: Path | str = ".env",
+    chart_reader: ChartReader | None = None,
+) -> dict[str, Any]:
+    """Run chart VLM on a cached SQLite PDF whose charts were not yet extracted and persist results."""
+    source_path = Path(str(doc_row.get("source_path") or ""))
+    if not source_path.is_file() or source_path.suffix.casefold() != ".pdf":
+        return doc_row
+
+    existing_cf = list(doc_row.get("chart_findings") or [])
+    already_extracted = any(c.get("status") == "extracted" for c in existing_cf)
+    needs_chart_vlm = any(c.get("status") == "detected_not_extracted" for c in existing_cf) or (
+        doc_row.get("category") == "it_equipment_pcf" and not already_extracted
+    )
+    if not needs_chart_vlm:
+        return doc_row
+
+    reader = chart_reader or OpenAIVisionChartReader(
+        model=model, api_key=api_key, base_url=base_url, env_file=env_file
+    )
+    chart_pages, new_findings = detect_and_read_charts(
+        source_path,
+        enable_vlm=True,
+        chart_reader=reader,
+        category=str(doc_row.get("category") or ""),
+    )
+    if not new_findings:
+        return doc_row
+
+    vlm_tables = chart_findings_to_derived_tables(new_findings)
+    parsed_payload = dict(doc_row.get("parsed") or {})
+    existing_derived = [
+        t
+        for t in parsed_payload.get("derived_tables", [])
+        if not str(t.get("table_id", "")).startswith("vlm-chart-")
+    ]
+    for tbl in vlm_tables:
+        existing_derived.append(asdict(tbl))
+    parsed_payload["derived_tables"] = existing_derived
+
+    prov = dict(doc_row.get("provenance") or {})
+    prov["chart_pages_detected"] = chart_pages
+    prov["chart_vlm_enriched"] = True
+    updated = db.update_document_vlm(
+        doc_row["document_id"],
+        parsed=parsed_payload,
+        chart_findings=new_findings,
+        provenance=prov,
+    )
+    return updated or doc_row
 
 
 def ingest_file_to_db(
@@ -404,6 +554,8 @@ def ingest_file_to_db(
     # Fast single-row cache check in SQLite before touching heavy parsers
     existing = db.find_cached_document(digest, parser_choice if suffix == ".pdf" else None)
     if existing is not None:
+        if enable_chart_vlm and suffix == ".pdf":
+            existing = enrich_cached_document_with_vlm(existing, db, chart_reader=chart_reader)
         parsed = existing["parsed"]
         pages = parsed.get("pages", [])
         tables = sum(len(p.get("tables", [])) for p in pages)
@@ -442,9 +594,18 @@ def ingest_file_to_db(
         parsed_payload = parsed_doc.to_dict()
         parser_version = parsed_doc.parser_version
         text_sample = " ".join(b.text for p in parsed_doc.pages[:3] for b in p.blocks)
+        detected_category = category_override or infer_document_category(path.name, text_sample)
         chart_pages, chart_findings = detect_and_read_charts(
-            path, enable_vlm=enable_chart_vlm, chart_reader=chart_reader
+            path,
+            enable_vlm=enable_chart_vlm,
+            chart_reader=chart_reader,
+            category=detected_category,
         )
+        if enable_chart_vlm and chart_findings:
+            vlm_tables = chart_findings_to_derived_tables(chart_findings)
+            if vlm_tables:
+                parsed_payload.setdefault("derived_tables", [])
+                parsed_payload["derived_tables"].extend(asdict(tbl) for tbl in vlm_tables)
     elif suffix in {".html", ".htm"}:
         capture = read_captured_html(path, source_url=f"file://{path.resolve()}")
         parsed_payload = {"capture": asdict(capture), "pages": []}

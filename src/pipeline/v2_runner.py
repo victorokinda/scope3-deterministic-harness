@@ -56,6 +56,9 @@ class RunConfig:
     max_repair_attempts: int = 2
     reporting_year: int = 2022
     workers: int = 6
+    enable_chart_vlm: bool = False
+    vision_model_id: str | None = None
+    vision_endpoint: str | None = None
 
 
 def parsed_document_from_db(doc_row: dict[str, Any]) -> ParsedDocument:
@@ -281,6 +284,8 @@ _BENIGN_UNCERTAINTY_CODES = frozenset(
         "CITATION_QUARANTINED",
         "CONVERSION_PROPERTY_QUARANTINED",
         "LIFECYCLE_CLAIM_QUARANTINED",
+        "CHART_NOT_EXTRACTED",
+        "CONVERSION_PROPERTY_ABSENT",
     }
 )
 _BOUNDARY_NOTE_CODES = frozenset(
@@ -289,8 +294,141 @@ _BOUNDARY_NOTE_CODES = frozenset(
         "CRADLE_TO_GRAVE_ONLY",
         "SCOPE3_CAT1_BOUNDARY_MISMATCH",
         "NON_CRADLE_TO_GATE_BOUNDARY",
+        "BOUNDARY_OR_PURPOSE_UNSPECIFIED",
+        "GWP_FOSSIL_UNAVAILABLE",
+        "GWP_GHG_UNAVAILABLE_WITHOUT_FALLBACK",
+        "DECLARED_UNIT_UNSPECIFIED",
     }
 )
+_PCT_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_NON_MFG_SLICE_KEYWORDS = (
+    "use",
+    "hardware use",
+    "product use",
+    "in-use",
+    "transport",
+    "transportation",
+    "distribution",
+    "shipping",
+    "eol",
+    "end of life",
+    "end-of-life",
+    "disposal",
+    "recycling",
+    "renewable energy emissions",
+)
+_EXPLICIT_MFG_SLICE_KEYWORDS = (
+    "manufacturing",
+    "manufacture",
+    "production",
+    "materials",
+    "raw material",
+    "fabrication",
+    "assembly",
+)
+
+
+def _extract_deterministic_manufacturing_share(
+    chart_findings: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """Deterministically sum VLM-transcribed manufacturing/production % slices (zero LLM math)."""
+    if not chart_findings:
+        return None
+    for finding in chart_findings:
+        if finding.get("status") != "extracted":
+            continue
+        pno = int(finding.get("page_number") or 1)
+        vlm_model = str(finding.get("model") or "vlm")
+        for chart in finding.get("charts") or []:
+            if not isinstance(chart, dict):
+                continue
+            series = chart.get("series") or []
+            if len(series) < 2:
+                continue
+            parsed_slices: list[tuple[str, Decimal]] = []
+            for entry in series:
+                if not isinstance(entry, dict):
+                    continue
+                label = str(entry.get("label") or "").strip()
+                raw_pct = str(entry.get("percentage") or entry.get("value") or "").strip()
+                if not label or not raw_pct:
+                    continue
+                if raw_pct.startswith("<"):
+                    # E.g. "<1%" for minor EoL slice
+                    parsed_slices.append((label, Decimal("0")))
+                    continue
+                m = _PCT_TOKEN_RE.search(raw_pct)
+                if m:
+                    parsed_slices.append((label, Decimal(m.group(1))))
+            if len(parsed_slices) < 2:
+                continue
+            total_pct = sum((val for _, val in parsed_slices), Decimal("0"))
+            if not (Decimal("95") <= total_pct <= Decimal("105")):
+                continue
+
+            has_lifecycle_anchor = any(
+                any(
+                    k in lbl.casefold()
+                    for k in ("use", "transport", "eol", "end of life", "end-of-life")
+                )
+                for lbl, _ in parsed_slices
+            )
+            if not has_lifecycle_anchor:
+                continue
+
+            explicit_mfg: list[tuple[str, Decimal]] = []
+            component_mfg: list[tuple[str, Decimal]] = []
+            excluded: list[tuple[str, Decimal]] = []
+            for lbl, val in parsed_slices:
+                low = lbl.casefold()
+                is_non_mfg = any(k in low for k in _NON_MFG_SLICE_KEYWORDS)
+                is_explicit_mfg = any(k in low for k in _EXPLICIT_MFG_SLICE_KEYWORDS)
+                if is_explicit_mfg and not is_non_mfg:
+                    explicit_mfg.append((lbl, val))
+                elif is_non_mfg:
+                    excluded.append((lbl, val))
+                else:
+                    component_mfg.append((lbl, val))
+
+            # If chart has explicit lifecycle buckets (e.g. Dell "1. Manufacturing" or Apple "Production: ..."),
+            # sum explicit manufacturing slices; if component-level PAIA chart (e.g. Lenovo Mainboard+HDD+Assembly),
+            # include both explicit assembly/manufacturing and component slices.
+            chosen = explicit_mfg + component_mfg
+            mfg_pct = sum((val for _, val in chosen), Decimal("0"))
+            if Decimal("0") < mfg_pct <= Decimal("100"):
+                return {
+                    "manufacturing_share_pct": mfg_pct,
+                    "total_chart_pct": total_pct,
+                    "included_slices": [
+                        {"label": lbl, "pct": str(val)} for lbl, val in chosen if val > 0
+                    ],
+                    "excluded_slices": [
+                        {"label": lbl, "pct": str(val)} for lbl, val in excluded if val > 0
+                    ],
+                    "chart_title": str(chart.get("title") or "Lifecycle pie chart"),
+                    "page_number": pno,
+                    "vlm_model": vlm_model,
+                }
+    return None
+
+
+def _select_cradle_to_grave_total_claim(
+    extraction: EPDExtractionResult,
+) -> tuple[Decimal, Any, tuple[str, ...]] | None:
+    """Select grounded cradle-to-grave / total lifecycle GWP claim for deterministic chart-share scaling."""
+    numeric_claims = [c for c in extraction.lifecycle_values if c.value is not None and c.value > 0]
+    if not numeric_claims:
+        return None
+    for claim in numeric_claims:
+        bucket = _v2_module_bucket(claim, allow_manufacturing=False)
+        mod_low = f"{claim.module_raw or ''} {claim.module_canonical or ''}".casefold()
+        if bucket == "OUT_OF_GATE" or any(
+            k in mod_low for k in ("total", "full", "life cycle", "lifecycle", "cradle", "a1-c")
+        ):
+            return claim.value, claim, tuple(claim.citation_ids)
+    return None
+
+
 _NON_RETRYABLE_UNCERTAINTY_PREFIXES = (
     "CRADLE_TO_GRAVE",
     "SCOPE3_CAT1_BOUNDARY",
@@ -602,6 +740,8 @@ def _resolve_factor_unit_and_scale(
     rep_claim: Any,
     agg_value: Decimal,
     extraction: EPDExtractionResult,
+    *,
+    category: str = "construction_epd",
 ) -> tuple[Decimal, str, Decimal]:
     """Compose bare CO2e units with declared_units and deterministically normalize declared quantities."""
     unit_str = _normalize_gwp_numerator(
@@ -625,6 +765,9 @@ def _resolve_factor_unit_and_scale(
         unit_str = f"{unit_str}/{du_unit}"
         if du.quantity is not None and du.quantity > 0:
             declared_qty = du.quantity
+    elif "/" not in unit_str and category == "it_equipment_pcf" and unit_str:
+        # IT equipment PCFs/PERs report emissions per single device/product configuration.
+        unit_str = f"{unit_str}/piece"
     elif "/" in unit_str:
         num_part, den_part = unit_str.split("/", 1)
         den_clean = den_part.strip()
@@ -663,6 +806,7 @@ def _resolve_factor_unit_and_scale(
 def _check_provenance_completeness(
     extraction: EPDExtractionResult,
     category: str = "construction_epd",
+    chart_findings: list[dict[str, Any]] | None = None,
 ) -> tuple[bool, list[str]]:
     """Core v2 judge criterion: complete provenance package required before calculation."""
     missing: list[str] = []
@@ -672,10 +816,17 @@ def _check_provenance_completeness(
         missing.append("Missing source citations")
 
     selected = _select_cradle_to_gate_claim(extraction, category=category)
-    has_valid_gate = selected is not None
+    chart_share = (
+        _extract_deterministic_manufacturing_share(chart_findings)
+        if category == "it_equipment_pcf" and selected is None
+        else None
+    )
+    c2g_total = _select_cradle_to_grave_total_claim(extraction) if chart_share is not None else None
+    has_valid_gate = selected is not None or (chart_share is not None and c2g_total is not None)
+
     if not extraction.lifecycle_values:
         missing.append("No lifecycle GWP claim extracted")
-    elif selected is None:
+    elif not has_valid_gate:
         mods = sorted(
             {
                 str(c.module_canonical or c.module_raw or "unknown")
@@ -687,11 +838,15 @@ def _check_provenance_completeness(
         else:
             missing.append(f"Module boundary '{', '.join(mods)}' is not cradle-to-gate A1-A3")
     else:
-        agg_value, rep_claim, _mods, all_cids = selected
+        if selected is not None:
+            agg_value, rep_claim, _mods, all_cids = selected
+        else:
+            assert c2g_total is not None
+            agg_value, rep_claim, all_cids = c2g_total
         if not all_cids:
             missing.append("GWP claim lacks citation link")
         _scaled, resolved_unit, _dq = _resolve_factor_unit_and_scale(
-            rep_claim, agg_value, extraction
+            rep_claim, agg_value, extraction, category=category
         )
         if not resolved_unit:
             missing.append("Missing canonical factor unit")
@@ -717,6 +872,7 @@ def _build_supplier_calculation(
     extraction: EPDExtractionResult,
     reporting_year: int,
     category: str = "construction_epd",
+    chart_findings: list[dict[str, Any]] | None = None,
     override_value: Decimal | None = None,
     override_unit: str | None = None,
 ) -> tuple[Any, dict[str, Any]]:
@@ -734,14 +890,41 @@ def _build_supplier_calculation(
         )
 
     selected_gate = _select_cradle_to_gate_claim(extraction, category=category)
+    chart_derivation: dict[str, Any] = {}
+    boundary_status = "cradle_to_gate"
     if selected_gate is not None:
         agg_value, claim, used_mods, all_cids = selected_gate
     else:
-        claim = extraction.lifecycle_values[0]
-        assert claim.value is not None
-        agg_value = claim.value
-        used_mods = (claim.module_canonical,)
-        all_cids = claim.citation_ids
+        chart_share = (
+            _extract_deterministic_manufacturing_share(chart_findings)
+            if category == "it_equipment_pcf"
+            else None
+        )
+        c2g_total = _select_cradle_to_grave_total_claim(extraction) if chart_share else None
+        if chart_share is not None and c2g_total is not None:
+            total_val, claim, all_cids = c2g_total
+            mfg_pct = chart_share["manufacturing_share_pct"]
+            with localcontext() as ctx:
+                ctx.prec = DECIMAL_PRECISION
+                agg_value = total_val * (mfg_pct / Decimal("100"))
+            used_mods = ("A1-A3 (chart-derived manufacturing share)",)
+            boundary_status = "composite_cradle_to_gate"
+            chart_derivation = {
+                "chart_derived_cradle_to_gate": True,
+                "cradle_to_grave_total_value": str(total_val),
+                "manufacturing_share_pct": str(mfg_pct),
+                "included_slices": chart_share["included_slices"],
+                "excluded_slices": chart_share["excluded_slices"],
+                "chart_title": chart_share["chart_title"],
+                "chart_page": chart_share["page_number"],
+                "vlm_model": chart_share["vlm_model"],
+            }
+        else:
+            claim = extraction.lifecycle_values[0]
+            assert claim.value is not None
+            agg_value = claim.value
+            used_mods = (claim.module_canonical,)
+            all_cids = claim.citation_ids
 
     if override_value is not None:
         factor_val = override_value
@@ -749,7 +932,7 @@ def _build_supplier_calculation(
         declared_qty = Decimal("1")
     else:
         factor_val, resolved_unit, declared_qty = _resolve_factor_unit_and_scale(
-            claim, agg_value, extraction
+            claim, agg_value, extraction, category=category
         )
         factor_unit = override_unit or resolved_unit
 
@@ -790,7 +973,7 @@ def _build_supplier_calculation(
         method_rationale=f"Supplier-specific calculation from {extraction.report_title or extraction.document_id} using skill {extraction.skill_id}@{extraction.skill_version}",
         method_policy_version="v2-supplier-specific-1.0",
         factor_id=claim.value_id,
-        factor_boundary_status="cradle_to_gate",
+        factor_boundary_status=boundary_status,
         factor_source_type="supplier_epd_pcf",
         factor_assurance_status="extracted_and_judged",
         included_module_ids=used_mods,
@@ -821,6 +1004,7 @@ def _build_supplier_calculation(
         "declared_unit_quantity": str(declared_qty),
         "bridge_properties_available": len(scoped_props),
         **pkg_meta,
+        **chart_derivation,
     }
     return calc_result, unit_conv
 
@@ -870,20 +1054,32 @@ def _extract_and_judge_item(
         model_cfg = resolved_model.to_model_config()
         client = None
 
-    item_unit = str(item.get("unit") or "").strip()
-    _, unpacked_unit, _ = _parse_packaged_purchase_unit(Decimal("1"), item_unit)
     item_desc = str(item.get("description") or "").strip()
-    hint_parts = [
-        f"Target product: {item_desc} (physical unit dimension: '{unpacked_unit}'). "
-        "Extract cradle-to-gate A1-A3 GWP-total and GWP-fossil (or A1, A2, A3 separately if disaggregated), "
-        "declared unit with exact quantity, and cited physical conversion properties "
-        "(density in kg/m3, areal weight in kg/m2, or unit mass in kg/piece) if reported. "
-        "Do NOT flag packaging container differences (bags, pails, rolls, drums, kits) as uncertainties; "
-        "packaging and unit conversion are handled deterministically downstream."
-    ]
+    if category == "it_equipment_pcf":
+        hint_parts = [
+            f"Target IT product: {item_desc}. "
+            "Extract the document's reported product carbon footprint (cradle-to-gate / Production / Manufacturing "
+            "value if reported; otherwise extract the verbatim cradle-to-grave / total lifecycle CO2e value per device). "
+            "Do NOT multiply totals by chart percentages yourself — stage-share arithmetic is handled deterministically downstream."
+        ]
+    else:
+        hint_parts = [
+            f"Target product: {item_desc}. "
+            "Extract the document's reported cradle-to-gate A1-A3 GWP-total and GWP-fossil "
+            "(or A1, A2, A3 separately if disaggregated), declared unit with exact quantity, "
+            "and cited physical conversion properties (density in kg/m3, areal weight in kg/m2, "
+            "or unit mass in kg/piece) if reported. "
+            "Do NOT flag unit-system differences (e.g., metric vs. imperial) or packaging containers "
+            "(bags, pails, rolls, drums, kits) as uncertainties; unit and packaging conversion are handled deterministically downstream."
+        ]
     chart_findings = doc_row.get("chart_findings") or []
-    if chart_findings:
-        hint_parts.append(f"Detected chart notes: {str(chart_findings)[:600]}")
+    extracted_charts = [
+        c for c in chart_findings if c.get("status") == "extracted" and c.get("charts")
+    ]
+    if extracted_charts:
+        hint_parts.append(
+            f"VLM-transcribed chart tables are also included in derived tables: {str(extracted_charts)[:600]}"
+        )
     repair_instruction: str | None = " ".join(hint_parts)
 
     extraction_result: EPDExtractionResult | None = None
@@ -909,14 +1105,17 @@ def _extract_and_judge_item(
             continue
 
         prov_complete, prov_issues = _check_provenance_completeness(
-            extraction_result, category=category
+            extraction_result, category=category, chart_findings=chart_findings
         )
         has_ambiguous_variant = any(
             str(u.code or "").strip().upper() == "AMBIGUOUS_VARIANT"
             for u in extraction_result.uncertainties
         )
         context_facts = {
-            "declared_unit": bool(extraction_result.declared_units),
+            "declared_unit": bool(
+                extraction_result.declared_units
+                or (category == "it_equipment_pcf" and prov_complete)
+            ),
             "product_variant": (
                 bool(extraction_result.product_variants or extraction_result.report_title)
                 and not has_ambiguous_variant
@@ -1082,6 +1281,68 @@ def run_v2_pipeline(
             continue
         kie_jobs.append((item, doc_row))
 
+    # Phase 1.5 (optional VLM chart enrichment on IT PCFs & raster-table EPDs when enabled)
+    if (
+        config.enable_chart_vlm
+        and resolved_model.provider != "offline"
+        and client_factory is None
+        and kie_jobs
+    ):
+        from ..ingestion.pipeline import (
+            enrich_cached_document_with_vlm,
+            needs_vision_table_fallback,
+        )
+
+        docs_to_enrich: dict[str, dict[str, Any]] = {}
+        for _, d_row in kie_jobs:
+            did = d_row["document_id"]
+            if did in docs_to_enrich:
+                continue
+            cf = d_row.get("chart_findings") or []
+            already_extracted = any(c.get("status") == "extracted" for c in cf)
+            if already_extracted:
+                continue
+            if d_row["category"] == "it_equipment_pcf" or needs_vision_table_fallback(
+                parsed_document_from_db(d_row)
+            ):
+                docs_to_enrich[did] = d_row
+
+        if docs_to_enrich:
+            emit(
+                f"Running VLM chart extraction on {len(docs_to_enrich)} document(s)...",
+                0.15,
+                "vlm",
+            )
+            enriched_by_id: dict[str, dict[str, Any]] = {}
+            for idx_v, (did, d_row) in enumerate(docs_to_enrich.items(), start=1):
+                try:
+                    updated_doc = enrich_cached_document_with_vlm(
+                        d_row,
+                        db,
+                        model=config.vision_model_id,
+                        base_url=config.vision_endpoint,
+                        env_file=config.env_file,
+                    )
+                    enriched_by_id[did] = updated_doc
+                    ext_n = sum(
+                        len(c.get("charts") or [])
+                        for c in (updated_doc.get("chart_findings") or [])
+                        if c.get("status") == "extracted"
+                    )
+                    emit(
+                        f"  [VLM {idx_v}/{len(docs_to_enrich)}] {d_row['filename']}: {ext_n} chart(s) extracted",
+                        0.15,
+                        "vlm",
+                    )
+                except Exception as exc:
+                    emit(
+                        f"  [VLM {idx_v}/{len(docs_to_enrich)}] {d_row['filename']} skipped: {exc}",
+                        0.15,
+                        "vlm",
+                    )
+            if enriched_by_id:
+                kie_jobs = [(it, enriched_by_id.get(dr["document_id"], dr)) for it, dr in kie_jobs]
+
     # Phase 2: KIE + Judge (concurrent for remote LLM calls; main thread persists & calculates)
     def _persist_and_calculate(done_idx: int, total_jobs: int, result: dict[str, Any]) -> None:
         item = result["item"]
@@ -1132,6 +1393,7 @@ def run_v2_pipeline(
                     extraction=extraction_result,
                     reporting_year=config.reporting_year,
                     category=doc_row["category"],
+                    chart_findings=doc_row.get("chart_findings") or [],
                 )
                 db.save_calculation(
                     run_id=run_id,

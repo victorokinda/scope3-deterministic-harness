@@ -275,6 +275,7 @@ def env_status_summary(env_file: Path | str = ".env") -> dict[str, Any]:
     """Return masked, non-secret status of .env provider and tier settings for UI/diagnostics."""
     env = _merged_env(env_file)
     default_prof = resolve_model_for_role("default", env_file=env_file)
+    vision_prof = resolve_model_for_role("vision", env_file=env_file)
     frontier_prof = resolve_model_for_role("frontier", env_file=env_file)
     mid_prof = resolve_model_for_role("mid", env_file=env_file)
     budget_prof = resolve_model_for_role("budget", env_file=env_file)
@@ -284,6 +285,7 @@ def env_status_summary(env_file: Path | str = ".env") -> dict[str, Any]:
         "base_url": default_prof.endpoint or "(default OpenAI)",
         "api_key_configured": default_prof.api_key is not None,
         "default_model_id": default_prof.model_id,
+        "vision_model_id": vision_prof.model_id,
         "frontier_model_id": frontier_prof.model_id,
         "midtier_model_id": mid_prof.model_id,
         "budgettier_model_id": budget_prof.model_id,
