@@ -59,6 +59,7 @@ class RunConfig:
     enable_chart_vlm: bool = False
     vision_model_id: str | None = None
     vision_endpoint: str | None = None
+    pcf_statistic_policy: str = "headline_95th"
 
 
 def parsed_document_from_db(doc_row: dict[str, Any]) -> ParsedDocument:
@@ -298,6 +299,25 @@ _BOUNDARY_NOTE_CODES = frozenset(
         "GWP_FOSSIL_UNAVAILABLE",
         "GWP_GHG_UNAVAILABLE_WITHOUT_FALLBACK",
         "DECLARED_UNIT_UNSPECIFIED",
+        "DECLARED_UNIT_NOT_EXPLICIT",
+        "DECLARED_UNIT_IMPLICIT",
+        "DECLARED_UNIT_INFERRED",
+        "NO_CRADLE_TO_GATE_ABSOLUTE",
+        "TOTAL_LIFECYCLE_ONLY",
+        "VALUE_IS_95TH_PERCENTILE",
+        "MANUFACTURING_STAGE_FROM_SENSITIVITY_TABLE",
+        "VARIANT_SCOPE_INFERRED",
+    }
+)
+_EMISSIONS_UNIT_TOKENS = frozenset(
+    {
+        "kg_co2e",
+        "g_co2e",
+        "metric_ton_co2e",
+        "kg co2e",
+        "kgco2e",
+        "g co2e",
+        "t co2e",
     }
 )
 _PCT_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -755,7 +775,8 @@ def _resolve_factor_unit_and_scale(
             u
             for u in extraction.declared_units
             if str(u.canonical_unit or "").strip()
-            and str(u.canonical_unit or "").strip() != "unknown"
+            and str(u.canonical_unit or "").strip().casefold() != "unknown"
+            and str(u.canonical_unit or "").strip().casefold() not in _EMISSIONS_UNIT_TOKENS
         ),
         None,
     )
@@ -768,6 +789,24 @@ def _resolve_factor_unit_and_scale(
     elif "/" not in unit_str and category == "it_equipment_pcf" and unit_str:
         # IT equipment PCFs/PERs report emissions per single device/product configuration.
         unit_str = f"{unit_str}/piece"
+    elif "/" not in unit_str and unit_str:
+        # Fallback for European EPDs stating "mass per declared unit: X kg / m3" where the LLM
+        # marked declared_units.canonical_unit="unknown" but captured density in conversion_properties.
+        has_du_density_cue = any(
+            "declared unit" in str(u.raw_text or "").casefold() for u in extraction.declared_units
+        )
+        if has_du_density_cue:
+            inferred_prop = next(
+                (
+                    p
+                    for p in extraction.conversion_properties
+                    if p.denominator_unit
+                    and str(p.denominator_unit).strip() in {"m^3", "m^2", "piece", "linear_meter"}
+                ),
+                None,
+            )
+            if inferred_prop is not None:
+                unit_str = f"{unit_str}/{str(inferred_prop.denominator_unit).strip()}"
     elif "/" in unit_str:
         num_part, den_part = unit_str.split("/", 1)
         den_clean = den_part.strip()
@@ -1056,10 +1095,20 @@ def _extract_and_judge_item(
 
     item_desc = str(item.get("description") or "").strip()
     if category == "it_equipment_pcf":
+        stat_policy_note = (
+            "use the headline 95th-percentile PCF value (not the Note-1 mean)"
+            if config.pcf_statistic_policy == "headline_95th"
+            else "use the Note-1 mean PCF value when both mean and 95th percentile are reported"
+        )
         hint_parts = [
             f"Target IT product: {item_desc}. "
             "Extract the document's reported product carbon footprint (cradle-to-gate / Production / Manufacturing "
-            "value if reported; otherwise extract the verbatim cradle-to-grave / total lifecycle CO2e value per device). "
+            "kg CO2e if reported verbatim, e.g. Apple Production or Dell Manufacturing table; otherwise extract the "
+            f"verbatim cradle-to-grave / total lifecycle CO2e value per device — {stat_policy_note}). "
+            "IT equipment PCFs/PERs are implicitly per 1 device ('piece'): do NOT put 'kg_CO2e' in declared_units "
+            "and do NOT emit DECLARED_UNIT_* uncertainties for implicit '1 device' basis. "
+            "Do NOT emit LOW_CONFIDENCE merely because both 95th percentile and mean are printed, and do NOT emit "
+            "AMBIGUOUS_VARIANT for internal machine-type alias codes (e.g. '20XW, 20XX') on a single-product sheet. "
             "Do NOT multiply totals by chart percentages yourself — stage-share arithmetic is handled deterministically downstream."
         ]
     else:
@@ -1069,6 +1118,8 @@ def _extract_and_judge_item(
             "(or A1, A2, A3 separately if disaggregated), declared unit with exact quantity, "
             "and cited physical conversion properties (density in kg/m3, areal weight in kg/m2, "
             "or unit mass in kg/piece) if reported. "
+            "If an EN 15804 EPD reports a single declared-unit worst-case or representative result table "
+            "for the target product family, extract that declared-unit result without flagging AMBIGUOUS_VARIANT. "
             "Do NOT flag unit-system differences (e.g., metric vs. imperial) or packaging containers "
             "(bags, pails, rolls, drums, kits) as uncertainties; unit and packaging conversion are handled deterministically downstream."
         ]
@@ -1299,12 +1350,19 @@ def run_v2_pipeline(
             if did in docs_to_enrich:
                 continue
             cf = d_row.get("chart_findings") or []
-            already_extracted = any(c.get("status") == "extracted" for c in cf)
-            if already_extracted:
+            already_has_charts = any(
+                c.get("status") == "extracted" and bool(c.get("charts")) for c in cf
+            )
+            already_tried = any(c.get("status") == "extracted" for c in cf)
+            already_retried_hi = bool(
+                (d_row.get("provenance") or {}).get("chart_vlm_hi_dpi_retried")
+            )
+            if already_has_charts:
                 continue
-            if d_row["category"] == "it_equipment_pcf" or needs_vision_table_fallback(
-                parsed_document_from_db(d_row)
-            ):
+            if d_row["category"] == "it_equipment_pcf":
+                if not already_tried or not already_retried_hi:
+                    docs_to_enrich[did] = d_row
+            elif not already_tried and needs_vision_table_fallback(parsed_document_from_db(d_row)):
                 docs_to_enrich[did] = d_row
 
         if docs_to_enrich:

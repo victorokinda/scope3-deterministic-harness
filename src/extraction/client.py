@@ -194,7 +194,12 @@ def extract(
     # uncertainties rather than letting a single paraphrased non-target citation discard valid
     # grounded GWP claims. Strict validate_grounding() still runs as the final invariant gate.
     from ..models.extraction import LifecycleClaim, SourceCitation
-    from .grounding import _reconcile_raw_decimal, citation_excerpt, verify_numeric_evidence
+    from .grounding import (
+        _NON_NUMERIC_DECLARATIONS,
+        _reconcile_raw_decimal,
+        citation_excerpt,
+        verify_numeric_evidence,
+    )
 
     extra_uncertainties = list(selected.get("uncertainties", []))
 
@@ -255,10 +260,53 @@ def extract(
     orig_lifecycle = list(selected.get("lifecycle_values", []))
     clean_lifecycle: list[Any] = []
     quarantined_lc_notes: list[dict[str, Any]] = []
+    any_backfilled = False
     for lc in orig_lifecycle:
         if not isinstance(lc, dict):
             clean_lifecycle.append(lc)
             continue
+        # Deterministic numeric backfill: if LLM captured a valid numeric value_raw (e.g. EU
+        # comma "1,40E+00" or "-5.50E+02") but left value=None, parse deterministically before
+        # running strict verify_numeric_evidence() + validate_grounding().
+        raw_val_str = str(lc.get("value_raw") or "").strip()
+        if (
+            lc.get("value") is None
+            and raw_val_str
+            and raw_val_str.upper() not in _NON_NUMERIC_DECLARATIONS
+        ):
+            try:
+                import re as _re
+
+                cleaned_raw = (
+                    raw_val_str.replace("\u2212", "-")
+                    .replace("\u2010", "-")
+                    .replace("\u2011", "-")
+                    .replace("\u2012", "-")
+                    .replace("\u2013", "-")
+                    .replace("\u2014", "-")
+                )
+                if _re.fullmatch(r"[+-]?\d+,\d+[eE][+-]?\d+", cleaned_raw) or _re.fullmatch(
+                    r"[+-]?\d+,\d{1,2}", cleaned_raw
+                ):
+                    b_dec, b_thou = ",", None
+                elif "," in cleaned_raw and "." in cleaned_raw:
+                    if cleaned_raw.rfind(",") > cleaned_raw.rfind("."):
+                        b_dec, b_thou = ",", "."
+                    else:
+                        b_dec, b_thou = ".", ","
+                else:
+                    b_dec, b_thou = None, None
+                backfilled = _reconcile_raw_decimal(
+                    cleaned_raw,
+                    None,
+                    decimal_separator=b_dec,
+                    thousands_separator=b_thou,
+                )
+                if backfilled.is_finite():
+                    lc = {**lc, "value": str(backfilled)}
+                    any_backfilled = True
+            except Exception:
+                pass
         try:
             lc_obj = LifecycleClaim.model_validate(lc)
             verify_numeric_evidence(
@@ -356,6 +404,8 @@ def extract(
                 }
             )
         extra_uncertainties.extend(quarantined_lc_notes)
+    elif any_backfilled and clean_lifecycle:
+        selected["lifecycle_values"] = clean_lifecycle
 
     selected["uncertainties"] = extra_uncertainties
 

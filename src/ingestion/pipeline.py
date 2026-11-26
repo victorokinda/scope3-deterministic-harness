@@ -71,11 +71,13 @@ class OpenAIVisionChartReader:
         client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=90.0)
         b64 = base64.b64encode(png_bytes).decode("ascii")
         prompt = (
-            "Extract all pie charts and bar charts on this EPD/PCF/PER page as strict JSON with keys: "
+            "Extract ALL pie charts, donut charts, and bar charts on this EPD/PCF/PER page as strict JSON: "
             '{"charts": [{"chart_type": "pie"|"bar"|"other", "title": str, "unit": str, '
             '"series": [{"label": str, "value": str, "percentage": str|null}]}]}. '
-            "Do NOT calculate or sum values; transcribe only what is visually shown. "
-            'If no chart with numeric values/percentages is present, return {"charts": []}.'
+            "Look carefully for small or low-contrast pie charts with callout labels or legends "
+            "(such as 'Life Cycle Detail by Component & Life Stage'). "
+            "Do NOT calculate or sum values; transcribe every slice label and percentage/value visually shown. "
+            'If truly no chart with numeric values/percentages is present, return {"charts": []}.'
         )
         msg_payload: list[dict[str, Any]] = [
             {
@@ -447,10 +449,24 @@ def detect_and_read_charts(
             if ((has_images or has_drawings) and has_cue) or is_it_visual_page:
                 chart_pages.append(idx)
                 if reader is not None:
-                    pix = page.get_pixmap(dpi=150)
+                    pix = page.get_pixmap(dpi=200)
                     finding = reader.read_chart_page(
                         page_number=idx, png_bytes=pix.tobytes("png"), page_text=text
                     )
+                    # If an IT PCF page explicitly mentions a pie/bar chart or lifecycle detail
+                    # but the 200-DPI pass returned 0 charts, retry once at higher resolution (250 DPI).
+                    if (
+                        category == "it_equipment_pcf"
+                        and finding.get("status") == "extracted"
+                        and not (finding.get("charts") or [])
+                        and has_cue
+                    ):
+                        hi_pix = page.get_pixmap(dpi=250)
+                        retry_finding = reader.read_chart_page(
+                            page_number=idx, png_bytes=hi_pix.tobytes("png"), page_text=text
+                        )
+                        if retry_finding.get("charts"):
+                            finding = retry_finding
                     findings.append(finding)
                 else:
                     findings.append(
@@ -480,9 +496,24 @@ def enrich_cached_document_with_vlm(
         return doc_row
 
     existing_cf = list(doc_row.get("chart_findings") or [])
-    already_extracted = any(c.get("status") == "extracted" for c in existing_cf)
-    needs_chart_vlm = any(c.get("status") == "detected_not_extracted" for c in existing_cf) or (
-        doc_row.get("category") == "it_equipment_pcf" and not already_extracted
+    already_has_charts = any(
+        c.get("status") == "extracted" and bool(c.get("charts")) for c in existing_cf
+    )
+    already_tried_vlm = any(c.get("status") == "extracted" for c in existing_cf)
+    has_explicit_pie_cue = False
+    if doc_row.get("category") == "it_equipment_pcf" and not already_has_charts:
+        pages_raw = (doc_row.get("parsed") or {}).get("pages") or []
+        p1_text = " ".join(
+            b.get("text", "") for p in pages_raw[:2] for b in (p.get("blocks") or [])
+        )
+        has_explicit_pie_cue = bool(
+            re.search(r"pie\s*chart|life\s*cycle\s*detail", p1_text, re.IGNORECASE)
+        )
+    already_retried_hi_dpi = bool((doc_row.get("provenance") or {}).get("chart_vlm_hi_dpi_retried"))
+    needs_chart_vlm = (
+        any(c.get("status") == "detected_not_extracted" for c in existing_cf)
+        or (doc_row.get("category") == "it_equipment_pcf" and not already_tried_vlm)
+        or (has_explicit_pie_cue and not already_has_charts and not already_retried_hi_dpi)
     )
     if not needs_chart_vlm:
         return doc_row
@@ -513,6 +544,8 @@ def enrich_cached_document_with_vlm(
     prov = dict(doc_row.get("provenance") or {})
     prov["chart_pages_detected"] = chart_pages
     prov["chart_vlm_enriched"] = True
+    if has_explicit_pie_cue:
+        prov["chart_vlm_hi_dpi_retried"] = True
     updated = db.update_document_vlm(
         doc_row["document_id"],
         parsed=parsed_payload,

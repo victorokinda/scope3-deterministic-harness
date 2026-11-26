@@ -507,3 +507,97 @@ def test_vlm_chart_enrichment_and_deterministic_it_pcf_manufacturing_share(
     assert summary["hitl_flagged"] == 0
     expected_kg = Decimal("2") * Decimal("14064") * Decimal("0.08")
     assert abs(Decimal(summary["total_supplier_kg_co2e"]) - expected_kg) < Decimal("1e-9")
+
+
+def test_eu_comma_value_none_backfill_and_emissions_declared_unit_guard(tmp_path: Path) -> None:
+    import pymupdf
+    from src.extraction.client import MockExtractionClient
+
+    # Verify (a) deterministic backfill of value=None when value_raw="1,40E+00" and
+    # (b) declared_units containing canonical_unit="kg_CO2e" is ignored in favor of /piece on IT PCF.
+    db = HarnessDB(tmp_path / "backfill.db")
+    pdf_path = tmp_path / "membrane_epd.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        "ENVIRONMENTAL PRODUCT DECLARATION\n"
+        "Declared Unit: 1 m2 installed layer\n"
+        "A1-A3 GWP-total: 1,40E+00 kg CO2 eq.\n",
+    )
+    doc.save(pdf_path)
+    doc.close()
+
+    ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+    ledger_csv = tmp_path / "ledger.csv"
+    ledger_csv.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"MEM-1,Vapour barrier,100,square foot membrane,500,USD,{ing.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    def _null_val_factory(d_row: dict) -> MockExtractionClient:
+        return MockExtractionClient(
+            {
+                "report_title": "Vapour Barrier EPD",
+                "product_variants": [
+                    {"variant_id": "v1", "product_name_raw": "PF 2000", "citation_ids": ["c1"]}
+                ],
+                "declared_units": [
+                    {
+                        "raw_text": "1 m2 installed layer",
+                        "quantity_raw": "1",
+                        "quantity": "1",
+                        "canonical_unit": "m^2",
+                        "unit_mapping_status": "mapped",
+                        "functional_or_declared": "declared",
+                        "epistemic_status": "reported",
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "lifecycle_values": [
+                    {
+                        "value_id": "val-1",
+                        "indicator_raw": "GWP-total",
+                        "indicator_canonical": "GWP-total",
+                        "module_raw": "A1-A3",
+                        "module_canonical": "A1-A3",
+                        "value_raw": "1,40E+00",
+                        "value": None,
+                        "unit_raw": "kg CO2 eq.",
+                        "unit_canonical": "kg_CO2e",
+                        "product_variant_id": "v1",
+                        "scenario_id": "s1",
+                        "reported_method": "EN 15804+A2",
+                        "boundary_raw": "cradle_to_gate",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    }
+                ],
+                "citations": [
+                    {
+                        "citation_id": "c1",
+                        "document_id": d_row["document_id"],
+                        "document_sha256": d_row["sha256"],
+                        "source_artifact_id": "a1",
+                        "page_number": 1,
+                        "element_id": "p1-b0",
+                        "text_excerpt": "Declared Unit: 1 m2 installed layer\nA1-A3 GWP-total: 1,40E+00 kg CO2 eq.",
+                    }
+                ],
+                "uncertainties": [],
+                "composite_confidence": "0.95",
+                "validation_status": "needs_review",
+            }
+        )
+
+    summary = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+        client_factory=_null_val_factory,
+    )
+    assert summary["supplier_specific_calculated"] == 1
+    expected_kg = Decimal("100") * Decimal("0.09290304") * Decimal("1.4")
+    assert abs(Decimal(summary["total_supplier_kg_co2e"]) - expected_kg) < Decimal("1e-9")
