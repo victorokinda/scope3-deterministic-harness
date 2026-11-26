@@ -302,13 +302,43 @@ _BOUNDARY_NOTE_CODES = frozenset(
         "DECLARED_UNIT_NOT_EXPLICIT",
         "DECLARED_UNIT_IMPLICIT",
         "DECLARED_UNIT_INFERRED",
+        "DECLARED_UNIT_QUANTITY_AMBIGUOUS",
         "NO_CRADLE_TO_GATE_ABSOLUTE",
+        "MANUFACTURING_ABSOLUTE_NOT_REPORTED",
         "TOTAL_LIFECYCLE_ONLY",
+        "FULL_LIFECYCLE_ONLY",
         "VALUE_IS_95TH_PERCENTILE",
         "MANUFACTURING_STAGE_FROM_SENSITIVITY_TABLE",
         "VARIANT_SCOPE_INFERRED",
     }
 )
+_HARD_AMBIGUITY_CODES = frozenset(
+    {
+        "AMBIGUOUS_VARIANT",
+        "AMBIGUOUS_SCENARIO",
+        "BOUNDARY_UNCLEAR",
+        "INDICATOR_UNCLEAR",
+        "UNIT_UNPARSEABLE",
+        "NUMBER_FORMAT_AMBIGUOUS",
+        "TABLE_CELL_LINK_UNCERTAIN",
+        "CONFLICTING_VALUES",
+        "LOW_CONFIDENCE",
+    }
+)
+_PERCENT_UNIT_TOKENS = frozenset({"%", "percent", "percentage", "pct", "share"})
+
+
+def _is_percentage_claim(claim: Any) -> bool:
+    u_canon = str(getattr(claim, "unit_canonical", "") or "").strip().casefold()
+    u_raw = str(getattr(claim, "unit_raw", "") or "").strip().casefold()
+    return (
+        u_canon in _PERCENT_UNIT_TOKENS
+        or u_raw in _PERCENT_UNIT_TOKENS
+        or u_canon.endswith("%")
+        or u_raw.endswith("%")
+    )
+
+
 _EMISSIONS_UNIT_TOKENS = frozenset(
     {
         "kg_co2e",
@@ -436,7 +466,11 @@ def _select_cradle_to_grave_total_claim(
     extraction: EPDExtractionResult,
 ) -> tuple[Decimal, Any, tuple[str, ...]] | None:
     """Select grounded cradle-to-grave / total lifecycle GWP claim for deterministic chart-share scaling."""
-    numeric_claims = [c for c in extraction.lifecycle_values if c.value is not None and c.value > 0]
+    numeric_claims = [
+        c
+        for c in extraction.lifecycle_values
+        if c.value is not None and c.value > 0 and not _is_percentage_claim(c)
+    ]
     if not numeric_claims:
         return None
     for claim in numeric_claims:
@@ -678,6 +712,25 @@ def _normalize_gwp_numerator(unit_str: str, unit_raw: str | None = None) -> str:
     return f"{mapped_num}/{den.strip()}" if den else mapped_num
 
 
+def _detect_ambiguous_multi_variant_claims(
+    extraction: EPDExtractionResult,
+    category: str = "construction_epd",
+) -> int:
+    """Return distinct value count (>1) when an extraction lists multiple unresolved A1-A3 variants."""
+    allow_mfg = category == "it_equipment_pcf"
+    by_ind: dict[str, set[Decimal]] = defaultdict(set)
+    for c in extraction.lifecycle_values:
+        if c.value is None or _is_percentage_claim(c):
+            continue
+        if _v2_module_bucket(c, allow_manufacturing=allow_mfg) == "A1-A3":
+            by_ind[_v2_indicator_bucket(c)].add(c.value)
+    for ind_name in ("GWP-total", "GWP-fossil", "GWP-GHG", "OTHER"):
+        vals = by_ind.get(ind_name)
+        if vals and len(vals) > 1:
+            return len(vals)
+    return 0
+
+
 def _select_cradle_to_gate_claim(
     extraction: EPDExtractionResult,
     category: str = "construction_epd",
@@ -685,7 +738,11 @@ def _select_cradle_to_gate_claim(
     """Select grounded cradle-to-gate A1-A3 claim (or deterministically sum A1+A2+A3 / Upstream+Core)."""
     allow_mfg = category == "it_equipment_pcf"
     citations_by_id = {c.citation_id: c for c in extraction.citations}
-    numeric_claims = [c for c in extraction.lifecycle_values if c.value is not None]
+    numeric_claims = [
+        c
+        for c in extraction.lifecycle_values
+        if c.value is not None and not _is_percentage_claim(c)
+    ]
     if not numeric_claims:
         return None
 
@@ -854,6 +911,12 @@ def _check_provenance_completeness(
     if not extraction.citations:
         missing.append("Missing source citations")
 
+    multi_variant_count = _detect_ambiguous_multi_variant_claims(extraction, category=category)
+    if multi_variant_count > 1:
+        missing.append(
+            f"Ambiguous multi-variant EPD/PCF: {multi_variant_count} distinct A1-A3 GWP values extracted without single-product selection"
+        )
+
     selected = _select_cradle_to_gate_claim(extraction, category=category)
     chart_share = (
         _extract_deterministic_manufacturing_share(chart_findings)
@@ -897,9 +960,12 @@ def _check_provenance_completeness(
     if extraction.uncertainties:
         for u in extraction.uncertainties:
             code_upper = str(u.code or "").strip().upper()
+            severity_low = str(u.severity or "").strip().casefold() == "low"
             if code_upper in _BENIGN_UNCERTAINTY_CODES:
                 continue
             if has_valid_gate and code_upper in _BOUNDARY_NOTE_CODES:
+                continue
+            if has_valid_gate and severity_low and code_upper not in _HARD_AMBIGUITY_CODES:
                 continue
             missing.append(f"Uncertainty ({u.code}): {u.message}")
     return len(missing) == 0, missing

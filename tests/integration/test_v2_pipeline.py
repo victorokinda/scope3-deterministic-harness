@@ -601,3 +601,112 @@ def test_eu_comma_value_none_backfill_and_emissions_declared_unit_guard(tmp_path
     assert summary["supplier_specific_calculated"] == 1
     expected_kg = Decimal("100") * Decimal("0.09290304") * Decimal("1.4")
     assert abs(Decimal(summary["total_supplier_kg_co2e"]) - expected_kg) < Decimal("1e-9")
+
+
+def test_multi_variant_guard_and_percent_unit_filter(tmp_path: Path) -> None:
+    import pymupdf
+    from src.extraction.client import MockExtractionClient
+
+    # 1. Multi-variant concrete EPD with 2 distinct A1-A3 GWP-total values must fail closed to HITL
+    db = HarnessDB(tmp_path / "mv.db")
+    pdf_path = tmp_path / "multi_mix.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        "Industry-Average Concrete EPD\nDeclared Unit: 1 m3\nMix A A1-A3: 320 kg CO2e\nMix B A1-A3: 450 kg CO2e\n",
+    )
+    doc.save(pdf_path)
+    doc.close()
+
+    ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+    ledger_csv = tmp_path / "mv_ledger.csv"
+    ledger_csv.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"MV-1,Ready-mix concrete,100,cubic yard,15000,USD,{ing.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    def _mv_factory(d_row: dict) -> MockExtractionClient:
+        return MockExtractionClient(
+            {
+                "report_title": "Industry-Average Concrete EPD",
+                "product_variants": [
+                    {"variant_id": "v1", "product_name_raw": "Mix A", "citation_ids": ["c1"]},
+                    {"variant_id": "v2", "product_name_raw": "Mix B", "citation_ids": ["c1"]},
+                ],
+                "declared_units": [
+                    {
+                        "raw_text": "1 m3",
+                        "quantity_raw": "1",
+                        "quantity": "1",
+                        "canonical_unit": "m^3",
+                        "unit_mapping_status": "mapped",
+                        "functional_or_declared": "declared",
+                        "epistemic_status": "reported",
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "lifecycle_values": [
+                    {
+                        "value_id": "val-a",
+                        "indicator_raw": "GWP-total",
+                        "indicator_canonical": "GWP-total",
+                        "module_raw": "A1-A3",
+                        "module_canonical": "A1-A3",
+                        "value_raw": "320",
+                        "value": "320",
+                        "unit_raw": "kg CO2e",
+                        "unit_canonical": "kg_CO2e",
+                        "product_variant_id": "v1",
+                        "scenario_id": "s1",
+                        "reported_method": "EN 15804+A2",
+                        "boundary_raw": "cradle_to_gate",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    },
+                    {
+                        "value_id": "val-b",
+                        "indicator_raw": "GWP-total",
+                        "indicator_canonical": "GWP-total",
+                        "module_raw": "A1-A3",
+                        "module_canonical": "A1-A3",
+                        "value_raw": "450",
+                        "value": "450",
+                        "unit_raw": "kg CO2e",
+                        "unit_canonical": "kg_CO2e",
+                        "product_variant_id": "v2",
+                        "scenario_id": "s1",
+                        "reported_method": "EN 15804+A2",
+                        "boundary_raw": "cradle_to_gate",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    },
+                ],
+                "citations": [
+                    {
+                        "citation_id": "c1",
+                        "document_id": d_row["document_id"],
+                        "document_sha256": d_row["sha256"],
+                        "source_artifact_id": "a1",
+                        "page_number": 1,
+                        "element_id": "p1-b0",
+                        "text_excerpt": "Declared Unit: 1 m3\nMix A A1-A3: 320 kg CO2e\nMix B A1-A3: 450 kg CO2e",
+                    }
+                ],
+                "uncertainties": [],
+                "composite_confidence": "0.95",
+                "validation_status": "needs_review",
+            }
+        )
+
+    summary = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+        client_factory=_mv_factory,
+    )
+    assert summary["supplier_specific_calculated"] == 0
+    assert summary["hitl_flagged"] == 1
