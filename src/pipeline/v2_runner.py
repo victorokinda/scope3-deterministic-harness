@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections import defaultdict
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -67,6 +68,7 @@ class RunConfig:
     vision_model_id: str | None = None
     vision_endpoint: str | None = None
     pcf_statistic_policy: str = "headline_95th"
+    resume_run_id: str | None = None
 
 
 def parsed_document_from_db(doc_row: dict[str, Any]) -> ParsedDocument:
@@ -1349,6 +1351,7 @@ def _extract_and_judge_item(
     config: RunConfig,
     resolved_model: Any,
     client_factory: Callable[[dict[str, Any]], StructuredExtractionClient] | None,
+    pause_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Thread-safe worker: runs KIE + deterministic judge (NO SQLite writes or UI callbacks)."""
     category = doc_row["category"]
@@ -1471,8 +1474,12 @@ def _extract_and_judge_item(
             for c in j_res.criteria
             if c.status != "pass"
         ]
-        # Stop immediately on non-retryable boundary mismatches or declared ambiguities
-        if not j_res.retryable or _has_non_retryable_uncertainty(extraction_result):
+        # Stop immediately on non-retryable boundary mismatches, declared ambiguities, or pause
+        if (
+            not j_res.retryable
+            or _has_non_retryable_uncertainty(extraction_result)
+            or (pause_event is not None and pause_event.is_set())
+        ):
             break
         if extraction_result.lifecycle_values and all(
             _v2_module_bucket(c, allow_manufacturing=(category == "it_equipment_pcf"))
@@ -1501,9 +1508,13 @@ def run_v2_pipeline(
     *,
     client_factory: Callable[[dict[str, Any]], StructuredExtractionClient] | None = None,
     on_event: EventCallback | None = None,
+    pause_event: threading.Event | None = None,
 ) -> dict[str, Any]:
-    """Run the full v2 pipeline item-by-item and persist all provenance/results to SQLite."""
+    """Run the full v2 pipeline item-by-item with cooperative pause & SQLite checkpoint resume."""
     from ..config import resolve_model_for_role
+
+    def _is_paused() -> bool:
+        return pause_event is not None and pause_event.is_set()
 
     role = config.model_tier if config.model_tier in {"frontier", "mid", "budget"} else "default"
     resolved_model = resolve_model_for_role(
@@ -1516,38 +1527,67 @@ def run_v2_pipeline(
         env_file=config.env_file,
     )
     items = db.list_ledger_items(config.project_id)
-    run_id = db.create_run(
-        project_id=config.project_id,
-        mode=config.mode,
-        model_tier=config.model_tier,
-        model_provider=resolved_model.provider,
-        model_id=resolved_model.model_id,
-    )
 
     def emit(msg: str, progress: float, stage: str = "pipeline") -> None:
         if on_event:
             on_event(msg, progress, stage)
 
+    done_spend_ids: set[str] = set()
+    done_kie_ids: set[str] = set()
+    if config.resume_run_id:
+        existing_run = db.get_run(config.resume_run_id)
+        if existing_run is None:
+            raise ValueError(f"Cannot resume unknown run_id: {config.resume_run_id}")
+        run_id = config.resume_run_id
+        db.update_run_status(run_id, "running", clear_finished_at=True)
+        done_spend_ids = db.list_spend_calculated_item_ids(run_id)
+        done_kie_ids = db.list_completed_ledger_item_ids(run_id)
+        ckpt = db.get_run_checkpoint_stats(run_id)
+        stats: dict[str, Any] = {
+            "run_id": run_id,
+            "items_total": len(items),
+            "spend_baseline_calculated": ckpt["spend_baseline_calculated"],
+            "supplier_specific_calculated": ckpt["supplier_specific_calculated"],
+            "hitl_flagged": ckpt["hitl_flagged"],
+            "total_spend_kg_co2e": ckpt["total_spend_kg_co2e"],
+            "total_supplier_kg_co2e": ckpt["total_supplier_kg_co2e"],
+            "decisions": [],
+        }
+        emit(
+            f"Resuming run {run_id}: {len(done_kie_ids)} KIE item(s) and {len(done_spend_ids)} spend baseline(s) already checkpointed in SQLite.",
+            0.05,
+            "resume",
+        )
+    else:
+        run_id = db.create_run(
+            project_id=config.project_id,
+            mode=config.mode,
+            model_tier=config.model_tier,
+            model_provider=resolved_model.provider,
+            model_id=resolved_model.model_id,
+        )
+        stats = {
+            "run_id": run_id,
+            "items_total": len(items),
+            "spend_baseline_calculated": 0,
+            "supplier_specific_calculated": 0,
+            "hitl_flagged": 0,
+            "total_spend_kg_co2e": Decimal("0"),
+            "total_supplier_kg_co2e": Decimal("0"),
+            "decisions": [],
+        }
+
     total = max(len(items), 1)
-    stats = {
-        "run_id": run_id,
-        "items_total": len(items),
-        "spend_baseline_calculated": 0,
-        "supplier_specific_calculated": 0,
-        "hitl_flagged": 0,
-        "total_spend_kg_co2e": Decimal("0"),
-        "total_supplier_kg_co2e": Decimal("0"),
-        "decisions": [],
-    }
 
     # Phase 1 (main thread): Deterministic spend baselines & DB document lookups
+    total_linked_jobs = 0
     kie_jobs: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for idx, item in enumerate(items, start=1):
         pct = (idx / total) * 0.15
         item_id = item["item_id"]
         desc = item["description"]
 
-        if item.get("total_price"):
+        if item.get("total_price") and item_id not in done_spend_ids:
             try:
                 spend_res, eeio_match = calculate_spend_baseline(
                     ledger_row_id=item_id,
@@ -1590,13 +1630,32 @@ def run_v2_pipeline(
         linked_id = item.get("linked_document_id")
         doc_row = db.get_document(linked_id) if linked_id else None
         if doc_row is None:
-            emit(
-                f"  -> No linked EPD/PCF in DB for {item_id}; using spend-based baseline only.",
-                pct,
-                "kie",
-            )
+            if item_id not in done_spend_ids:
+                emit(
+                    f"  -> No linked EPD/PCF in DB for {item_id}; using spend-based baseline only.",
+                    pct,
+                    "kie",
+                )
+            continue
+        total_linked_jobs += 1
+        if item_id in done_kie_ids:
             continue
         kie_jobs.append((item, doc_row))
+
+    completed_kie_count = len(done_kie_ids)
+
+    def _build_summary() -> dict[str, Any]:
+        return {
+            "items_total": stats["items_total"],
+            "spend_baseline_calculated": stats["spend_baseline_calculated"],
+            "supplier_specific_calculated": stats["supplier_specific_calculated"],
+            "hitl_flagged": stats["hitl_flagged"],
+            "total_spend_kg_co2e": str(stats["total_spend_kg_co2e"]),
+            "total_supplier_kg_co2e": str(stats["total_supplier_kg_co2e"]),
+            "kie_total": total_linked_jobs,
+            "kie_completed": completed_kie_count,
+            "kie_remaining": max(total_linked_jobs - completed_kie_count, 0),
+        }
 
     # Phase 1.5 (optional VLM chart enrichment on IT PCFs & raster-table EPDs when enabled)
     if (
@@ -1604,6 +1663,7 @@ def run_v2_pipeline(
         and resolved_model.provider != "offline"
         and client_factory is None
         and kie_jobs
+        and not _is_paused()
     ):
         from ..ingestion.pipeline import (
             enrich_cached_document_with_vlm,
@@ -1639,6 +1699,8 @@ def run_v2_pipeline(
             )
             enriched_by_id: dict[str, dict[str, Any]] = {}
             for idx_v, (did, d_row) in enumerate(docs_to_enrich.items(), start=1):
+                if _is_paused():
+                    break
                 try:
                     updated_doc = enrich_cached_document_with_vlm(
                         d_row,
@@ -1667,8 +1729,9 @@ def run_v2_pipeline(
             if enriched_by_id:
                 kie_jobs = [(it, enriched_by_id.get(dr["document_id"], dr)) for it, dr in kie_jobs]
 
-    # Phase 2: KIE + Judge (concurrent for remote LLM calls; main thread persists & calculates)
+    # Phase 2: KIE + Judge (bounded-window concurrent pool for responsive pause; main thread persists & calculates)
     def _persist_and_calculate(done_idx: int, total_jobs: int, result: dict[str, Any]) -> None:
+        nonlocal completed_kie_count
         item = result["item"]
         doc_row = result["doc_row"]
         skill = result["skill"]
@@ -1680,6 +1743,7 @@ def run_v2_pipeline(
         triage_state: str = result["triage_state"]
         item_id = item["item_id"]
         desc = item["description"]
+        completed_kie_count += 1
         pct = 0.15 + (done_idx / max(total_jobs, 1)) * 0.80
 
         payload_dict = extraction_result.model_dump(mode="json") if extraction_result else {}
@@ -1777,7 +1841,9 @@ def run_v2_pipeline(
                 pct,
                 "hitl",
             )
+        db.update_run_status(run_id, "running", _build_summary())
 
+    paused_early = False
     effective_workers = (
         1
         if resolved_model.provider == "offline"
@@ -1786,48 +1852,89 @@ def run_v2_pipeline(
         or len(kie_jobs) <= 1
         else min(config.workers, len(kie_jobs))
     )
-    if effective_workers == 1:
-        for done_idx, (item, doc_row) in enumerate(kie_jobs, start=1):
+    total_progress_denom = max(total_linked_jobs, 1)
+    if _is_paused() and kie_jobs:
+        paused_early = True
+    elif effective_workers == 1:
+        for item, doc_row in kie_jobs:
+            if _is_paused():
+                paused_early = True
+                break
             res = _extract_and_judge_item(
                 item=item,
                 doc_row=doc_row,
                 config=config,
                 resolved_model=resolved_model,
                 client_factory=client_factory,
+                pause_event=pause_event,
             )
-            _persist_and_calculate(done_idx, len(kie_jobs), res)
+            _persist_and_calculate(completed_kie_count + 1, total_progress_denom, res)
     else:
         emit(
-            f"Running skill-guided KIE on {len(kie_jobs)} linked documents ({effective_workers} parallel workers)...",
-            0.15,
+            f"Running skill-guided KIE on {len(kie_jobs)} remaining document(s) ({effective_workers} parallel workers)...",
+            0.15 + (completed_kie_count / total_progress_denom) * 0.80,
             "kie",
         )
+        job_iter = iter(kie_jobs)
+        in_flight: set[Future[dict[str, Any]]] = set()
         with ThreadPoolExecutor(max_workers=effective_workers) as pool:
-            futures = [
-                pool.submit(
-                    _extract_and_judge_item,
-                    item=item,
-                    doc_row=doc_row,
-                    config=config,
-                    resolved_model=resolved_model,
-                    client_factory=client_factory,
+            for _ in range(effective_workers):
+                if _is_paused():
+                    paused_early = True
+                    break
+                nxt = next(job_iter, None)
+                if nxt is None:
+                    break
+                it, dr = nxt
+                in_flight.add(
+                    pool.submit(
+                        _extract_and_judge_item,
+                        item=it,
+                        doc_row=dr,
+                        config=config,
+                        resolved_model=resolved_model,
+                        client_factory=client_factory,
+                        pause_event=pause_event,
+                    )
                 )
-                for item, doc_row in kie_jobs
-            ]
-            for done_idx, fut in enumerate(as_completed(futures), start=1):
-                _persist_and_calculate(done_idx, len(kie_jobs), fut.result())
+            while in_flight:
+                done_futs, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
+                for fut in done_futs:
+                    _persist_and_calculate(completed_kie_count + 1, total_progress_denom, fut.result())
+                if _is_paused():
+                    paused_early = True
+                    continue
+                while len(in_flight) < effective_workers:
+                    nxt = next(job_iter, None)
+                    if nxt is None:
+                        break
+                    it, dr = nxt
+                    in_flight.add(
+                        pool.submit(
+                            _extract_and_judge_item,
+                            item=it,
+                            doc_row=dr,
+                            config=config,
+                            resolved_model=resolved_model,
+                            client_factory=client_factory,
+                            pause_event=pause_event,
+                        )
+                    )
 
-    summary = {
-        "items_total": stats["items_total"],
-        "spend_baseline_calculated": stats["spend_baseline_calculated"],
-        "supplier_specific_calculated": stats["supplier_specific_calculated"],
-        "hitl_flagged": stats["hitl_flagged"],
-        "total_spend_kg_co2e": str(stats["total_spend_kg_co2e"]),
-        "total_supplier_kg_co2e": str(stats["total_supplier_kg_co2e"]),
-    }
+    summary = _build_summary()
+    if paused_early and summary["kie_remaining"] > 0:
+        db.update_run_status(run_id, "paused", summary)
+        pct_paused = 0.15 + (completed_kie_count / total_progress_denom) * 0.80
+        emit(
+            f"Run {run_id} paused at {completed_kie_count}/{total_linked_jobs} KIE items — checkpoint saved to SQLite.",
+            pct_paused,
+            "paused",
+        )
+        return {"run_id": run_id, "status": "paused", **summary}
+
     db.finish_run(run_id, "completed", summary)
     emit("Run complete.", 1.0, "done")
-    return {"run_id": run_id, **summary}
+    return {"run_id": run_id, "status": "completed", **summary}
 
 
 def apply_hitl_override_and_calculate(

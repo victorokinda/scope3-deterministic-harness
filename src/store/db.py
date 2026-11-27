@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -154,11 +155,12 @@ class HarnessDB:
         self.path = Path(path).expanduser()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA_SQL)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.path)
+        conn = sqlite3.connect(self.path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -476,6 +478,112 @@ class HarnessDB:
                 "UPDATE runs SET status = ?, summary_json = ?, finished_at = ? WHERE run_id = ?",
                 (status, _dumps(summary), _now(), run_id),
             )
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        data["summary"] = json.loads(data.pop("summary_json"))
+        return data
+
+    def update_run_status(
+        self,
+        run_id: str,
+        status: str,
+        summary: dict[str, Any] | None = None,
+        *,
+        clear_finished_at: bool = False,
+    ) -> None:
+        with self._connect() as conn:
+            if summary is not None and clear_finished_at:
+                conn.execute(
+                    "UPDATE runs SET status = ?, summary_json = ?, finished_at = NULL WHERE run_id = ?",
+                    (status, _dumps(summary), run_id),
+                )
+            elif summary is not None:
+                conn.execute(
+                    "UPDATE runs SET status = ?, summary_json = ? WHERE run_id = ?",
+                    (status, _dumps(summary), run_id),
+                )
+            elif clear_finished_at:
+                conn.execute(
+                    "UPDATE runs SET status = ?, finished_at = NULL WHERE run_id = ?",
+                    (status, run_id),
+                )
+            else:
+                conn.execute("UPDATE runs SET status = ? WHERE run_id = ?", (status, run_id))
+
+    def list_completed_ledger_item_ids(self, run_id: str) -> set[str]:
+        """Return ledger_item_ids already checkpointed in extractions for this run."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT ledger_item_id
+                FROM extractions
+                WHERE run_id = ? AND ledger_item_id IS NOT NULL
+                """,
+                (run_id,),
+            ).fetchall()
+        return {str(r["ledger_item_id"]) for r in rows}
+
+    def list_spend_calculated_item_ids(self, run_id: str) -> set[str]:
+        """Return ledger_item_ids that already have a spend_based calculation in this run."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT ledger_item_id
+                FROM calculations
+                WHERE run_id = ? AND method = 'spend_based'
+                """,
+                (run_id,),
+            ).fetchall()
+        return {str(r["ledger_item_id"]) for r in rows}
+
+    def get_run_checkpoint_stats(self, run_id: str) -> dict[str, Any]:
+        """Reconstruct cumulative counters and totals for a paused/resumed run from SQLite."""
+        with self._connect() as conn:
+            calc_rows = conn.execute(
+                "SELECT method, total_kg_co2e FROM calculations WHERE run_id = ?",
+                (run_id,),
+            ).fetchall()
+            # Use the latest judgement per extraction so post-calc blocks override initial pass
+            jdg_rows = conn.execute(
+                """
+                SELECT j.passed
+                FROM judgements j
+                INNER JOIN (
+                    SELECT extraction_id, MAX(rowid) AS max_rowid
+                    FROM judgements
+                    WHERE run_id = ?
+                    GROUP BY extraction_id
+                ) latest ON latest.extraction_id = j.extraction_id AND latest.max_rowid = j.rowid
+                WHERE j.run_id = ?
+                """,
+                (run_id, run_id),
+            ).fetchall()
+
+        spend_count = 0
+        sup_count = 0
+        total_spend = Decimal("0")
+        total_sup = Decimal("0")
+        for row in calc_rows:
+            kg = Decimal(str(row["total_kg_co2e"]))
+            if row["method"] == "spend_based":
+                spend_count += 1
+                total_spend += kg
+            elif row["method"] == "supplier_specific":
+                sup_count += 1
+                total_sup += kg
+        hitl_count = sum(1 for row in jdg_rows if not bool(row["passed"]))
+        return {
+            "spend_baseline_calculated": spend_count,
+            "supplier_specific_calculated": sup_count,
+            "hitl_flagged": hitl_count,
+            "total_spend_kg_co2e": total_spend,
+            "total_supplier_kg_co2e": total_sup,
+        }
 
     def list_runs(self, project_id: str = "default") -> list[dict[str, Any]]:
         with self._connect() as conn:

@@ -954,3 +954,91 @@ def test_v3_theta_two_tier_gating_threshold_knob_and_unit_bridge_block(tmp_path:
     assert ext_bridge["theta"] == "1.000000"
     assert bool(ext_bridge["provenance_complete"]) is True
     assert any("MISSING_UNIT_BRIDGE" in r for r in ext_bridge["reasons"])
+
+
+def test_kie_pipeline_pause_and_sqlite_checkpoint_resume(tmp_path: Path) -> None:
+    import threading
+
+    import pytest
+
+    db = HarnessDB(tmp_path / "pause_resume.db")
+    pdf_path = tmp_path / "concrete_epd.pdf"
+    _create_sample_epd_pdf(pdf_path)
+    ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+
+    ledger_csv = tmp_path / "ledger_3.csv"
+    ledger_csv.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"PR-001,Ready-mix concrete A,1000,kg,1000,USD,{ing.document_id}\n"
+        f"PR-002,Ready-mix concrete B,2000,kg,2000,USD,{ing.document_id}\n"
+        f"PR-003,Ready-mix concrete C,3000,kg,3000,USD,{ing.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    # 1. Pause cleanly after first KIE item completes
+    pause_ev = threading.Event()
+    call_count = 0
+
+    def _on_event(_msg: str, _pct: float, stage: str) -> None:
+        nonlocal call_count
+        if stage in {"calc", "hitl"}:
+            call_count += 1
+            if call_count >= 1:
+                pause_ev.set()
+
+    paused_res = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+        on_event=_on_event,
+        pause_event=pause_ev,
+    )
+    run_id = paused_res["run_id"]
+    assert paused_res["status"] == "paused"
+    assert paused_res["kie_completed"] == 1
+    assert paused_res["kie_remaining"] == 2
+    assert paused_res["supplier_specific_calculated"] == 1
+    assert Decimal(paused_res["total_supplier_kg_co2e"]) == Decimal("145.000")
+    run_row = db.get_run(run_id)
+    assert run_row is not None and run_row["status"] == "paused"
+    assert db.list_completed_ledger_item_ids(run_id) == {"PR-001"}
+
+    # 2. Resume from SQLite checkpoint — PR-001 must NOT be re-extracted or double-calculated
+    resumed_stages: list[str] = []
+    resumed_res = run_v2_pipeline(
+        db,
+        RunConfig(
+            project_id="default",
+            mode="default",
+            model_provider="offline",
+            resume_run_id=run_id,
+        ),
+        on_event=lambda _m, _p, stg: resumed_stages.append(stg),
+    )
+    assert resumed_res["run_id"] == run_id
+    assert resumed_res["status"] == "completed"
+    assert resumed_res["kie_completed"] == 3
+    assert resumed_res["kie_remaining"] == 0
+    assert resumed_res["spend_baseline_calculated"] == 3
+    assert resumed_res["supplier_specific_calculated"] == 3
+    assert resumed_stages.count("calc") == 2  # only PR-002 and PR-003 newly calculated
+    # Exact total across all 3 items: (1000 + 2000 + 3000) * 0.145 = 870.000 kg CO2e
+    assert Decimal(resumed_res["total_supplier_kg_co2e"]) == Decimal("870.000")
+    assert len(db.list_run_extractions(run_id)) == 3
+    calcs = db.list_run_calculations(run_id)
+    assert sum(1 for c in calcs if c["method"] == "spend_based") == 3
+    assert sum(1 for c in calcs if c["method"] == "supplier_specific") == 3
+    finished_row = db.get_run(run_id)
+    assert finished_row is not None and finished_row["status"] == "completed"
+
+    # 3. Unknown resume_run_id raises ValueError
+    with pytest.raises(ValueError, match="Cannot resume unknown run_id"):
+        run_v2_pipeline(
+            db,
+            RunConfig(
+                project_id="default",
+                mode="default",
+                model_provider="offline",
+                resume_run_id="run-does-not-exist",
+            ),
+        )
