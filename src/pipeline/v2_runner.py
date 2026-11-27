@@ -26,11 +26,18 @@ from ..ingestion.parsers import (
     TableCell,
 )
 from ..models.calculation import ActivityInput, SelectedMetric
-from ..models.enums import CalculationMethod, DocumentCategory, EpistemicStatus, ScopeCategory
+from ..models.enums import (
+    CalculationMethod,
+    DocumentCategory,
+    EpistemicStatus,
+    ScopeCategory,
+    TriageState,
+)
 from ..models.extraction import EPDExtractionResult
 from ..store.db import HarnessDB
+from ..triage.router import route_case
 from ..verification.judge import judge_extraction
-from ..verification.validators import ValidationContext
+from ..verification.validators import HARD_AMBIGUITY_CODES, SoftGrade, ValidationContext
 
 EventCallback = Callable[[str, float, str], None]
 
@@ -899,21 +906,41 @@ def _resolve_factor_unit_and_scale(
     return scaled_val, unit_str, declared_qty
 
 
-def _check_provenance_completeness(
+@dataclass(frozen=True)
+class ProvenanceAssessment:
+    """Decoupled two-tier provenance & quality assessment (Hard Cat. 1 gates + Soft theta grades)."""
+
+    hard_passed: bool
+    has_valid_gate: bool
+    has_unique_grounded_claim: bool
+    facts: dict[str, bool]
+    soft_grades: dict[str, SoftGrade]
+    soft_gates: frozenset[str]
+    gate_messages: dict[str, str]
+    hard_issues: tuple[str, ...]
+    soft_notes: tuple[str, ...]
+
+
+def _assess_provenance(
     extraction: EPDExtractionResult,
     category: str = "construction_epd",
     chart_findings: list[dict[str, Any]] | None = None,
-) -> tuple[bool, list[str]]:
-    """Core v2 judge criterion: complete provenance package required before calculation."""
-    missing: list[str] = []
+) -> ProvenanceAssessment:
+    """Evaluate extraction provenance along decoupled M/B/F dimensions without mega-bundling."""
+    hard_issues: list[str] = []
+    soft_notes: list[str] = []
+    soft_grades: dict[str, SoftGrade] = {}
+    soft_gates: set[str] = {"table_cell_linkage"}
+    gate_messages: dict[str, str] = {}
+
     if not extraction.document_sha256:
-        missing.append("Missing document SHA-256")
+        hard_issues.append("Missing document SHA-256")
     if not extraction.citations:
-        missing.append("Missing source citations")
+        hard_issues.append("Missing source citations")
 
     multi_variant_count = _detect_ambiguous_multi_variant_claims(extraction, category=category)
     if multi_variant_count > 1:
-        missing.append(
+        hard_issues.append(
             f"Ambiguous multi-variant EPD/PCF: {multi_variant_count} distinct A1-A3 GWP values extracted without single-product selection"
         )
 
@@ -924,10 +951,16 @@ def _check_provenance_completeness(
         else None
     )
     c2g_total = _select_cradle_to_grave_total_claim(extraction) if chart_share is not None else None
-    has_valid_gate = selected is not None or (chart_share is not None and c2g_total is not None)
+    is_chart_derived = selected is None and chart_share is not None and c2g_total is not None
+    has_valid_gate = selected is not None or is_chart_derived
+
+    has_claim_citations = False
+    has_factor_unit = False
+    resolved_unit = ""
+    selected_cids: tuple[str, ...] = ()
 
     if not extraction.lifecycle_values:
-        missing.append("No lifecycle GWP claim extracted")
+        hard_issues.append("No lifecycle GWP claim extracted")
     elif not has_valid_gate:
         mods = sorted(
             {
@@ -936,39 +969,226 @@ def _check_provenance_completeness(
             }
         )
         if all(c.value is None for c in extraction.lifecycle_values):
-            missing.append("Extracted GWP claim has no numeric value (MND/INA or missing)")
+            hard_issues.append("Extracted GWP claim has no numeric value (MND/INA or missing)")
         else:
-            missing.append(f"Module boundary '{', '.join(mods)}' is not cradle-to-gate A1-A3")
+            hard_issues.append(f"Module boundary '{', '.join(mods)}' is not cradle-to-gate A1-A3")
     else:
         if selected is not None:
-            agg_value, rep_claim, _mods, all_cids = selected
+            agg_value, rep_claim, _mods, selected_cids = selected
         else:
             assert c2g_total is not None
-            agg_value, rep_claim, all_cids = c2g_total
-        if not all_cids:
-            missing.append("GWP claim lacks citation link")
+            agg_value, rep_claim, selected_cids = c2g_total
+        has_claim_citations = bool(selected_cids)
+        if not has_claim_citations:
+            hard_issues.append("GWP claim lacks citation link")
         _scaled, resolved_unit, _dq = _resolve_factor_unit_and_scale(
             rep_claim, agg_value, extraction, category=category
         )
         if not resolved_unit:
-            missing.append("Missing canonical factor unit")
+            hard_issues.append("Missing canonical factor unit")
         elif "/" not in resolved_unit:
-            missing.append(
+            hard_issues.append(
                 f"Factor unit '{resolved_unit}' lacks denominator and no declared unit was extracted"
             )
+        else:
+            has_factor_unit = True
 
-    if extraction.uncertainties:
-        for u in extraction.uncertainties:
-            code_upper = str(u.code or "").strip().upper()
-            severity_low = str(u.severity or "").strip().casefold() == "low"
-            if code_upper in _BENIGN_UNCERTAINTY_CODES:
-                continue
-            if has_valid_gate and code_upper in _BOUNDARY_NOTE_CODES:
-                continue
-            if has_valid_gate and severity_low and code_upper not in _HARD_AMBIGUITY_CODES:
-                continue
-            missing.append(f"Uncertainty ({u.code}): {u.message}")
-    return len(missing) == 0, missing
+    has_unique_grounded_claim = (
+        has_valid_gate
+        and has_claim_citations
+        and has_factor_unit
+        and multi_variant_count <= 1
+        and bool(extraction.citations)
+    )
+
+    # 1. B_CLAIM_SUPPORT (claim_support): direct verbatim A1-A3 vs VLM chart-derived share
+    if selected is not None and has_claim_citations:
+        claim_support_ok = True
+        soft_grades["claim_support"] = "pass"
+        soft_gates.add("claim_support")
+    elif is_chart_derived and has_claim_citations:
+        assert chart_share is not None
+        claim_support_ok = True
+        soft_grades["claim_support"] = "partial"
+        soft_gates.add("claim_support")
+        note = (
+            f"Cradle-to-gate factor derived deterministically from VLM chart share "
+            f"({chart_share['manufacturing_share_pct']}% of cradle-to-grave total)."
+        )
+        gate_messages["claim_support"] = note
+        soft_notes.append(note)
+    else:
+        claim_support_ok = False
+        gate_messages["claim_support"] = (
+            "No grounded cradle-to-gate claim or valid chart-derived manufacturing share."
+        )
+
+    # 2. B_BOUNDARY_UNIT (method_indicator_boundary): hard Cat. 1 gate
+    boundary_unit_ok = has_valid_gate and has_factor_unit
+    if not boundary_unit_ok:
+        gate_messages["method_indicator_boundary"] = (
+            "Missing cradle-to-gate boundary or canonical denominator unit."
+        )
+
+    # 3. F_COVERAGE (lifecycle_completeness): hard Cat. 1 gate
+    lifecycle_ok = bool(extraction.lifecycle_values) and has_valid_gate
+    if not lifecycle_ok:
+        gate_messages["lifecycle_completeness"] = (
+            "Lifecycle GWP coverage is missing or lacks a numeric cradle-to-gate path."
+        )
+
+    # 4. B_VARIANT_SCENARIO (product_variant): deterministic multi-variant + severity-graded AMBIGUOUS_VARIANT
+    variant_uncs = [
+        u
+        for u in extraction.uncertainties
+        if str(u.code or "").strip().upper() == "AMBIGUOUS_VARIANT"
+    ]
+    hard_variant_uncs = [
+        u for u in variant_uncs if str(u.severity or "high").strip().casefold() != "low"
+    ]
+    low_variant_uncs = [
+        u for u in variant_uncs if str(u.severity or "high").strip().casefold() == "low"
+    ]
+    has_product_identity = bool(extraction.product_variants or extraction.report_title)
+    if multi_variant_count > 1 or not has_product_identity or hard_variant_uncs:
+        product_variant_ok = False
+        for u in hard_variant_uncs:
+            hard_issues.append(f"Uncertainty ({u.code}): {u.message}")
+        gate_messages["product_variant"] = (
+            "Product variant is missing or unambiguously conflicted across multiple A1-A3 claims."
+        )
+    elif low_variant_uncs and has_unique_grounded_claim:
+        product_variant_ok = True
+        soft_grades["product_variant"] = "partial"
+        soft_gates.add("product_variant")
+        note = f"Low-severity variant note ({low_variant_uncs[0].code}): {low_variant_uncs[0].message}"
+        gate_messages["product_variant"] = note
+        soft_notes.append(note)
+    else:
+        product_variant_ok = True
+        soft_grades["product_variant"] = "pass"
+
+    # 5. F_VARIATION (table_cell_linkage): soft quality check on citation excerpt & locator linkage
+    citations_by_id = {c.citation_id: c for c in extraction.citations}
+    if not extraction.citations:
+        table_linkage_ok = False
+        gate_messages["table_cell_linkage"] = "No source citations available for cell linkage."
+    elif selected_cids and all(
+        (cit := citations_by_id.get(cid)) is not None
+        and bool(cit.text_excerpt)
+        and (
+            cit.page_number is not None
+            or bool(cit.table_id)
+            or bool(cit.element_id)
+            or bool(cit.xlsx_range)
+            or bool(cit.html_url)
+        )
+        for cid in selected_cids
+    ):
+        table_linkage_ok = True
+        soft_grades["table_cell_linkage"] = "pass"
+    else:
+        table_linkage_ok = True
+        soft_grades["table_cell_linkage"] = "partial"
+        note = "Selected claim citation lacks granular excerpt or page/table locator linkage."
+        gate_messages["table_cell_linkage"] = note
+        soft_notes.append(note)
+
+    # 6. F_DISTINCTION (distinction): remaining non-benign uncertainties (excluding AMBIGUOUS_VARIANT already graded above)
+    hard_distinction_uncs: list[Any] = []
+    medium_soft_uncs: list[Any] = []
+    low_soft_uncs: list[Any] = []
+    for u in extraction.uncertainties:
+        code_upper = str(u.code or "").strip().upper()
+        sev = str(u.severity or "high").strip().casefold()
+        if code_upper in _BENIGN_UNCERTAINTY_CODES:
+            continue
+        if code_upper == "AMBIGUOUS_VARIANT":
+            continue
+        if has_valid_gate and code_upper in _BOUNDARY_NOTE_CODES:
+            continue
+        if sev == "high" or (
+            sev == "medium" and (code_upper in HARD_AMBIGUITY_CODES or not has_unique_grounded_claim)
+        ):
+            hard_distinction_uncs.append(u)
+            hard_issues.append(f"Uncertainty ({u.code}): {u.message}")
+        elif sev == "low" and has_unique_grounded_claim:
+            if code_upper in HARD_AMBIGUITY_CODES:
+                low_soft_uncs.append(u)
+            # Benign non-hard low-severity notes when claim is uniquely grounded do not penalize theta
+        elif sev == "medium":
+            medium_soft_uncs.append(u)
+        else:
+            hard_distinction_uncs.append(u)
+            hard_issues.append(f"Uncertainty ({u.code}): {u.message}")
+
+    if hard_distinction_uncs:
+        distinction_ok = False
+        gate_messages["distinction"] = (
+            f"Hard uncertainty ({hard_distinction_uncs[0].code}): {hard_distinction_uncs[0].message}"
+        )
+    elif medium_soft_uncs:
+        distinction_ok = False
+        soft_grades["distinction"] = "fail"
+        soft_gates.add("distinction")
+        note = f"Medium uncertainty ({medium_soft_uncs[0].code}): {medium_soft_uncs[0].message}"
+        gate_messages["distinction"] = note
+        soft_notes.append(note)
+    elif low_soft_uncs:
+        distinction_ok = True
+        soft_grades["distinction"] = "partial"
+        soft_gates.add("distinction")
+        note = f"Low-severity uncertainty ({low_soft_uncs[0].code}): {low_soft_uncs[0].message}"
+        gate_messages["distinction"] = note
+        soft_notes.append(note)
+    else:
+        distinction_ok = True
+        soft_grades["distinction"] = "pass"
+        soft_gates.add("distinction")
+
+    declared_unit_ok = bool(
+        extraction.declared_units or (category == "it_equipment_pcf" and has_valid_gate)
+    )
+    facts = {
+        "declared_unit": declared_unit_ok,
+        "product_variant": product_variant_ok,
+        "claim_support": claim_support_ok,
+        "method_indicator_boundary": boundary_unit_ok,
+        "lifecycle_completeness": lifecycle_ok,
+        "scenario_selection": has_valid_gate,
+        "factor_data_quality": has_valid_gate,
+        "hybrid_component_overlap": True,
+        "category_policy": True,
+        "acquisition_year": True,
+        "spend_normalization": True,
+        "dimensional_plausibility": has_factor_unit if has_valid_gate else False,
+        "lineage_resolution": bool(extraction.document_sha256 and extraction.citations),
+        "table_cell_linkage": table_linkage_ok,
+        "distinction": distinction_ok,
+    }
+    return ProvenanceAssessment(
+        hard_passed=len(hard_issues) == 0,
+        has_valid_gate=has_valid_gate,
+        has_unique_grounded_claim=has_unique_grounded_claim,
+        facts=facts,
+        soft_grades=soft_grades,
+        soft_gates=frozenset(soft_gates),
+        gate_messages=gate_messages,
+        hard_issues=tuple(hard_issues),
+        soft_notes=tuple(soft_notes),
+    )
+
+
+def _check_provenance_completeness(
+    extraction: EPDExtractionResult,
+    category: str = "construction_epd",
+    chart_findings: list[dict[str, Any]] | None = None,
+) -> tuple[bool, list[str]]:
+    """Backward-compatible wrapper returning hard-gate pass status and hard issues."""
+    assessment = _assess_provenance(
+        extraction, category=category, chart_findings=chart_findings
+    )
+    return assessment.hard_passed, list(assessment.hard_issues)
 
 
 def _build_supplier_calculation(
@@ -1221,56 +1441,36 @@ def _extract_and_judge_item(
             repair_instruction = f"Fix extraction error: {exc}. {hint_parts[0]}"
             continue
 
-        prov_complete, prov_issues = _check_provenance_completeness(
+        assessment = _assess_provenance(
             extraction_result, category=category, chart_findings=chart_findings
         )
-        has_ambiguous_variant = any(
-            str(u.code or "").strip().upper() == "AMBIGUOUS_VARIANT"
-            for u in extraction_result.uncertainties
-        )
-        context_facts = {
-            "declared_unit": bool(
-                extraction_result.declared_units
-                or (category == "it_equipment_pcf" and prov_complete)
-            ),
-            "product_variant": (
-                bool(extraction_result.product_variants or extraction_result.report_title)
-                and not has_ambiguous_variant
-            ),
-            "method_indicator_boundary": prov_complete,
-            "lifecycle_completeness": prov_complete,
-            "scenario_selection": prov_complete,
-            "factor_data_quality": prov_complete,
-            "hybrid_component_overlap": True,
-            "category_policy": True,
-            "acquisition_year": True,
-            "spend_normalization": True,
-            "dimensional_plausibility": prov_complete,
-            "lineage_resolution": prov_complete,
-            "table_cell_linkage": bool(extraction_result.citations),
-            "distinction": prov_complete,
-        }
+        prov_complete = assessment.hard_passed
         j_res = judge_extraction(
             extraction_result.model_dump(mode="json"),
             context=ValidationContext(
-                facts=context_facts,
+                facts=assessment.facts,
+                soft_grades=assessment.soft_grades,
+                soft_gates=assessment.soft_gates,
+                gate_messages=assessment.gate_messages,
+                has_unique_grounded_claim=assessment.has_unique_grounded_claim,
                 expected_document_sha256=doc_row["sha256"],
                 required_fields=("report_title", "lifecycle_values"),
             ),
         )
-        theta_str = str(j_res.rubric.theta)
-        judge_passed = (
-            prov_complete
-            and j_res.rubric.theta >= config.hitl_threshold
-            and not j_res.abstention_codes
+        decision = route_case(
+            j_res.rubric, j_res.validation, threshold=config.hitl_threshold
         )
-        reasons = prov_issues + [
-            f"{c.criterion_id}: {c.critique}" for c in j_res.criteria if c.status != "pass"
-        ]
+        theta_str = str(j_res.rubric.theta)
+        judge_passed = decision.calculation_allowed and prov_complete
+        triage_state = decision.state
         if judge_passed:
-            triage_state = "AUTO_PASSED"
+            reasons = list(assessment.soft_notes)
             break
-        triage_state = "NEEDS_REVIEW"
+        reasons = list(assessment.hard_issues) + [
+            f"{c.criterion_id} ({c.status}): {c.critique}"
+            for c in j_res.criteria
+            if c.status != "pass"
+        ]
         # Stop immediately on non-retryable boundary mismatches or declared ambiguities
         if not j_res.retryable or _has_non_retryable_uncertainty(extraction_result):
             break
@@ -1547,24 +1747,33 @@ def run_v2_pipeline(
                 )
             except Exception as exc:
                 stats["hitl_flagged"] += 1
+                err_low = str(exc).casefold()
+                block_code = (
+                    "MISSING_UNIT_BRIDGE"
+                    if any(
+                        tok in err_low
+                        for tok in ("bridge", "incompatible", "unknown unit", "err_unit", "err_bridge")
+                    )
+                    else "CALCULATOR_BLOCKED"
+                )
                 db.save_judgement(
                     run_id=run_id,
                     extraction_id=ext_id,
                     passed=False,
-                    triage_state="NEEDS_REVIEW",
+                    triage_state=TriageState.BLOCKED.value,
                     theta=theta_str,
-                    provenance_complete=False,
-                    reasons=[f"Unit conversion / calculator blocked: {exc}"],
+                    provenance_complete=prov_complete,
+                    reasons=[f"[{block_code}] Unit conversion / calculator blocked: {exc}"],
                 )
                 emit(
-                    f"[{done_idx}/{total_jobs}] {item_id} ({desc[:40]}): Calculator routed to HITL: {exc}",
+                    f"[{done_idx}/{total_jobs}] {item_id} ({desc[:40]}): BLOCKED (extraction theta={theta_str}) [{block_code}]: {exc}",
                     pct,
                     "hitl",
                 )
         else:
             stats["hitl_flagged"] += 1
             emit(
-                f"[{done_idx}/{total_jobs}] {item_id} ({desc[:40]}): HITL (theta={theta_str}): {reasons[0] if reasons else 'incomplete provenance'}",
+                f"[{done_idx}/{total_jobs}] {item_id} ({desc[:40]}): {triage_state} (theta={theta_str}): {reasons[0] if reasons else 'incomplete provenance'}",
                 pct,
                 "hitl",
             )

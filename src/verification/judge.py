@@ -3,7 +3,7 @@
 from typing import Any
 
 from ..models.verification import JudgeResult
-from .rubric import DEFAULT_RUBRIC, Rubric, score_rubric
+from .rubric import DEFAULT_RUBRIC, CriterionOutcome, Rubric, score_rubric
 from .validators import ValidationContext, validate_extraction
 
 
@@ -15,11 +15,12 @@ def judge_extraction(
 ) -> JudgeResult:
     validation = validate_extraction(extraction, context)
     by_check = {check.check_id: check for check in validation.checks}
+    soft_grades = context.soft_grades if context is not None else {}
     map_check = {
         "M_SOURCE_IDENTITY": "source_integrity",
         "M_REQUIRED_METADATA": "required_fields",
         "M_CITATION_RESOLUTION": "citations",
-        "B_CLAIM_SUPPORT": "citations",
+        "B_CLAIM_SUPPORT": "claim_support" if "claim_support" in by_check else "citations",
         "B_BOUNDARY_UNIT": "method_indicator_boundary",
         "B_VARIANT_SCENARIO": "product_variant",
         "F_NUMERIC": "numeric_fidelity",
@@ -27,11 +28,18 @@ def judge_extraction(
         "F_VARIATION": "table_cell_linkage",
         "F_DISTINCTION": "distinction",
     }
-    outcomes: dict[str, bool | None] = {}
+    outcomes: dict[str, CriterionOutcome] = {}
     for criterion in rubric.criteria:
         gate_id = map_check.get(criterion.criterion_id)
         gate = by_check.get(gate_id or "")
-        outcomes[criterion.criterion_id] = gate.passed if gate else None
+        if gate is None:
+            outcomes[criterion.criterion_id] = None
+        elif not gate.passed:
+            outcomes[criterion.criterion_id] = False
+        elif gate_id and soft_grades.get(gate_id) == "partial":
+            outcomes[criterion.criterion_id] = "partial"
+        else:
+            outcomes[criterion.criterion_id] = True
     score = score_rubric(outcomes, rubric)
     citations = tuple(
         sorted(
@@ -81,7 +89,7 @@ def judge_extraction(
     if hard_failed and not abstentions:
         abstentions = ("HARD_VALIDATION_FAILURE",)
     return JudgeResult(
-        judge_version="1.0.0",
+        judge_version="2.0.0" if rubric.version.startswith("2.") else "1.0.0",
         rubric=score,
         validation=validation,
         criteria=criteria,

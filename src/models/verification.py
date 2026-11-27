@@ -33,7 +33,7 @@ class ValidationReport(StrictModel):
 class CriterionResult(StrictModel):
     criterion_id: Id
     component: Literal["M", "B", "F"]
-    status: Literal["pass", "fail", "uncertain"]
+    status: Literal["pass", "partial", "fail", "uncertain"]
     citation_ids: tuple[str, ...] = ()
     issue_code: str | None = None
     critique: str = ""

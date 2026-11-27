@@ -180,8 +180,21 @@ def _render_hitl_queue(db: HarnessDB, project_id: str) -> None:
             st.markdown(
                 f"**Item `{item_id}`** — Document `{ext['provenance'].get('document_filename', ext['document_id'])}`"
             )
-            st.caption(f"Judge theta: {ext.get('theta')} | State: {ext.get('triage_state')}")
-            for reason in ext.get("reasons", []):
+            state = str(ext.get("triage_state") or "NEEDS_REVIEW")
+            reasons_list = [str(r) for r in ext.get("reasons", [])]
+            is_bridge_block = state == "BLOCKED" and (
+                bool(ext.get("provenance_complete"))
+                or any("MISSING_UNIT_BRIDGE" in r for r in reasons_list)
+            )
+            with st.container(horizontal=True, vertical_alignment="center"):
+                if state == "BLOCKED":
+                    st.badge("BLOCKED", icon=":material/block:", color="red")
+                else:
+                    st.badge(state, icon=":material/rate_review:", color="orange")
+                if is_bridge_block:
+                    st.badge("Missing unit bridge", icon=":material/straighten:", color="violet")
+                st.caption(f"Extraction theta: {ext.get('theta')}")
+            for reason in reasons_list:
                 st.warning(reason, icon=":material/flag:")
 
             show_pdf = st.toggle(

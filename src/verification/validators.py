@@ -3,10 +3,26 @@
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 
 from ..extraction.grounding import _reconcile_raw_decimal
 from ..models.verification import ValidationCheck, ValidationReport
+
+SoftGrade = Literal["pass", "partial", "fail"]
+
+HARD_AMBIGUITY_CODES = frozenset(
+    {
+        "AMBIGUOUS_VARIANT",
+        "AMBIGUOUS_SCENARIO",
+        "BOUNDARY_UNCLEAR",
+        "INDICATOR_UNCLEAR",
+        "UNIT_UNPARSEABLE",
+        "NUMBER_FORMAT_AMBIGUOUS",
+        "TABLE_CELL_LINK_UNCERTAIN",
+        "CONFLICTING_VALUES",
+        "LOW_CONFIDENCE",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -14,6 +30,10 @@ class ValidationContext:
     """Facts that require project/accounting context beyond the extraction payload."""
 
     facts: dict[str, bool] = field(default_factory=dict)
+    soft_grades: dict[str, SoftGrade] = field(default_factory=dict)
+    soft_gates: frozenset[str] = frozenset()
+    gate_messages: dict[str, str] = field(default_factory=dict)
+    has_unique_grounded_claim: bool = False
     required_fields: tuple[str, ...] = ()
     expected_document_sha256: str | None = None
 
@@ -126,29 +146,40 @@ def validate_extraction(
     )
 
     # Explicit ambiguity signals are never erased by a passing score.
+    # Under evidence-anchored severity gating, low-severity LLM uncertainty notes on a
+    # uniquely resolved, citation-grounded claim are downgraded to soft theta penalties
+    # rather than hard abstentions (deterministic multi-variant / missing-data checks remain hard).
     ambiguities = tuple(sorted(set(extraction.get("ambiguities", ()))))
     for item in extraction.get("uncertainties", ()):
-        code = item.get("code")
-        if code and code in {
-            "AMBIGUOUS_VARIANT",
-            "AMBIGUOUS_SCENARIO",
-            "BOUNDARY_UNCLEAR",
-            "INDICATOR_UNCLEAR",
-            "UNIT_UNPARSEABLE",
-            "NUMBER_FORMAT_AMBIGUOUS",
-            "TABLE_CELL_LINK_UNCERTAIN",
-            "CONFLICTING_VALUES",
-            "LOW_CONFIDENCE",
-        }:
+        code = str(item.get("code") or "").strip().upper()
+        if code and code in HARD_AMBIGUITY_CODES:
+            severity = str(item.get("severity") or "high").strip().casefold()
+            if severity == "low" and context.has_unique_grounded_claim:
+                continue
             ambiguities = tuple(sorted(set((*ambiguities, code))))
 
-    for gate in _CONTEXT_GATES:
+    extra_gates = ("claim_support",) if ("claim_support" in context.facts or "claim_support" in context.soft_grades) else ()
+    for gate in (*_CONTEXT_GATES, *extra_gates):
+        soft_grade = context.soft_grades.get(gate)
+        if soft_grade is not None:
+            passed = soft_grade != "fail"
+        else:
+            passed = context.facts.get(gate, False)
+        default_msg = (
+            "Context validation fact passed with partial evidence strength."
+            if soft_grade == "partial"
+            else (
+                "Context validation fact is satisfied."
+                if passed
+                else "Context validation fact is missing or failed."
+            )
+        )
         checks.append(
             ValidationCheck(
                 check_id=gate,
-                passed=context.facts.get(gate, False),
-                message="Context validation fact is "
-                + ("satisfied." if context.facts.get(gate, False) else "missing or failed."),
+                passed=passed,
+                hard_gate=gate not in context.soft_gates,
+                message=context.gate_messages.get(gate, default_msg),
             )
         )
     return ValidationReport(checks=tuple(checks), ambiguities=ambiguities)

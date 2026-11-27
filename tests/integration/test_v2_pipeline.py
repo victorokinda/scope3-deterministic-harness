@@ -507,6 +507,10 @@ def test_vlm_chart_enrichment_and_deterministic_it_pcf_manufacturing_share(
     assert summary["hitl_flagged"] == 0
     expected_kg = Decimal("2") * Decimal("14064") * Decimal("0.08")
     assert abs(Decimal(summary["total_supplier_kg_co2e"]) - expected_kg) < Decimal("1e-9")
+    # VLM chart-derived IT PCF gets graded theta=0.941667 (partial B_CLAIM_SUPPORT) and still auto-passes >= 0.90
+    it_exts = db.list_run_extractions(summary["run_id"])
+    assert it_exts[0]["theta"] == "0.941667"
+    assert it_exts[0]["triage_state"] == "AUTO_PASSED"
 
 
 def test_eu_comma_value_none_backfill_and_emissions_declared_unit_guard(tmp_path: Path) -> None:
@@ -710,3 +714,243 @@ def test_multi_variant_guard_and_percent_unit_filter(tmp_path: Path) -> None:
     )
     assert summary["supplier_specific_calculated"] == 0
     assert summary["hitl_flagged"] == 1
+    mv_exts = db.list_run_extractions(summary["run_id"])
+    assert mv_exts[0]["triage_state"] == "BLOCKED"
+
+
+def test_v3_theta_two_tier_gating_threshold_knob_and_unit_bridge_block(tmp_path: Path) -> None:
+    import pymupdf
+    from src.extraction.client import MockExtractionClient
+    from src.ingestion.pipeline import enrich_cached_document_with_vlm
+
+    # 1. Cat. 2 SYN-0033-style IT PCF: unique grounded verbatim A1-A3 + low-severity AMBIGUOUS_VARIANT -> AUTO_PASSED (0.941667)
+    db = HarnessDB(tmp_path / "v3_theta.db")
+    it_pdf = tmp_path / "macbook_pcf.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        "Product Environmental Report\n"
+        "Production: 137 kg CO2e per device\n"
+        "Total lifecycle: 197 kg CO2e\n"
+        "Lifecycle breakdown (Pie Chart): 70% Manufacturing, 30% Use\n",
+    )
+    for i in range(30):
+        page.draw_line((72 + i, 200), (72 + i, 240))
+    doc.save(it_pdf)
+    doc.close()
+
+    ing_it = ingest_file_to_db(it_pdf, db, parser_choice="pymupdf", enable_chart_vlm=False)
+    ledger_csv = tmp_path / "it_ledger.csv"
+    ledger_csv.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"IT-33,Laptop 1TB,10,piece,20000,USD,{ing_it.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    def _syn33_factory(d_row: dict) -> MockExtractionClient:
+        return MockExtractionClient(
+            {
+                "report_title": "Laptop Product Environmental Report",
+                "product_variants": [
+                    {"variant_id": "v1", "product_name_raw": "Laptop 1TB", "citation_ids": ["c1"]}
+                ],
+                "declared_units": [],
+                "lifecycle_values": [
+                    {
+                        "value_id": "val-1",
+                        "indicator_raw": "GWP-total",
+                        "indicator_canonical": "GWP-total",
+                        "module_raw": "Production",
+                        "module_canonical": "A1-A3",
+                        "value_raw": "137",
+                        "value": "137",
+                        "unit_raw": "kg CO2e",
+                        "unit_canonical": "kg_CO2e",
+                        "product_variant_id": "v1",
+                        "scenario_id": "s1",
+                        "reported_method": "ISO 14040",
+                        "boundary_raw": "cradle_to_gate",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    }
+                ],
+                "citations": [
+                    {
+                        "citation_id": "c1",
+                        "document_id": d_row["document_id"],
+                        "document_sha256": d_row["sha256"],
+                        "source_artifact_id": "a1",
+                        "page_number": 1,
+                        "element_id": "p1-b0",
+                        "text_excerpt": "Production: 137 kg CO2e per device",
+                    }
+                ],
+                "uncertainties": [
+                    {
+                        "code": "AMBIGUOUS_VARIANT",
+                        "severity": "low",
+                        "message": "Production breakdown shared across 16GB/24GB DRAM aliases.",
+                        "affected_field_paths": ["/product_variants"],
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "composite_confidence": "0.92",
+                "validation_status": "needs_review",
+            }
+        )
+
+    res_33 = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+        client_factory=_syn33_factory,
+    )
+    assert res_33["supplier_specific_calculated"] == 1
+    assert res_33["hitl_flagged"] == 0
+    ext_33 = db.list_run_extractions(res_33["run_id"])[0]
+    assert ext_33["theta"] == "0.941667"
+    assert ext_33["triage_state"] == "AUTO_PASSED"
+
+    # 2. Compounding two soft partials (chart-derived share + low-severity AMBIGUOUS_VARIANT -> theta=0.883333):
+    # routes to NEEDS_REVIEW at threshold=0.90, AUTO_PASSED when threshold=0.85
+    class _ChartReader:
+        def read_chart_page(self, *, page_number: int, png_bytes: bytes, page_text: str) -> dict:
+            _ = png_bytes, page_text
+            return {
+                "page_number": page_number,
+                "status": "extracted",
+                "model": "fake-vlm",
+                "charts": [
+                    {
+                        "chart_type": "pie",
+                        "title": "Lifecycle share",
+                        "unit": "%",
+                        "series": [
+                            {"label": "Manufacturing", "percentage": "70%"},
+                            {"label": "Use", "percentage": "30%"},
+                        ],
+                    }
+                ],
+            }
+
+    doc_row = db.get_document(ing_it.document_id)
+    assert doc_row is not None
+    enrich_cached_document_with_vlm(doc_row, db, chart_reader=_ChartReader())
+
+    def _two_soft_factory(d_row: dict) -> MockExtractionClient:
+        return MockExtractionClient(
+            {
+                "report_title": "Laptop Product Environmental Report",
+                "product_variants": [
+                    {"variant_id": "v1", "product_name_raw": "Laptop 1TB", "citation_ids": ["c1"]}
+                ],
+                "declared_units": [],
+                "lifecycle_values": [
+                    {
+                        "value_id": "val-1",
+                        "indicator_raw": "Total lifecycle",
+                        "indicator_canonical": "GWP-total",
+                        "module_raw": "cradle-to-grave",
+                        "module_canonical": "cradle-to-grave",
+                        "value_raw": "197",
+                        "value": "197",
+                        "unit_raw": "kg CO2e",
+                        "unit_canonical": "kg_CO2e",
+                        "product_variant_id": "v1",
+                        "scenario_id": "s1",
+                        "reported_method": "ISO 14040",
+                        "boundary_raw": "cradle_to_grave",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    }
+                ],
+                "citations": [
+                    {
+                        "citation_id": "c1",
+                        "document_id": d_row["document_id"],
+                        "document_sha256": d_row["sha256"],
+                        "source_artifact_id": "a1",
+                        "page_number": 1,
+                        "element_id": "p1-b0",
+                        "text_excerpt": "Total lifecycle: 197 kg CO2e",
+                    }
+                ],
+                "uncertainties": [
+                    {
+                        "code": "AMBIGUOUS_VARIANT",
+                        "severity": "low",
+                        "message": "Minor DRAM config alias.",
+                        "affected_field_paths": ["/product_variants"],
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "composite_confidence": "0.90",
+                "validation_status": "needs_review",
+            }
+        )
+
+    res_90 = run_v2_pipeline(
+        db,
+        RunConfig(
+            project_id="default",
+            mode="default",
+            model_provider="offline",
+            hitl_threshold=Decimal("0.90"),
+        ),
+        client_factory=_two_soft_factory,
+    )
+    assert res_90["supplier_specific_calculated"] == 0
+    assert res_90["hitl_flagged"] == 1
+    ext_90 = db.list_run_extractions(res_90["run_id"])[0]
+    assert ext_90["theta"] == "0.883333"
+    assert ext_90["triage_state"] == "NEEDS_REVIEW"
+
+    res_85 = run_v2_pipeline(
+        db,
+        RunConfig(
+            project_id="default",
+            mode="default",
+            model_provider="offline",
+            hitl_threshold=Decimal("0.85"),
+        ),
+        client_factory=_two_soft_factory,
+    )
+    assert res_85["supplier_specific_calculated"] == 1
+    assert res_85["hitl_flagged"] == 0
+    ext_85 = db.list_run_extractions(res_85["run_id"])[0]
+    assert ext_85["theta"] == "0.883333"
+    assert ext_85["triage_state"] == "AUTO_PASSED"
+
+    # 3. Cat. 1 Post-judge unit-bridge block preserves extraction theta=1.000000 and sets BLOCKED + MISSING_UNIT_BRIDGE
+    slab_pdf = tmp_path / "timber_slab.pdf"
+    doc2 = pymupdf.open()
+    p2 = doc2.new_page()
+    p2.insert_text(
+        (72, 72),
+        "ENVIRONMENTAL PRODUCT DECLARATION\nDeclared Unit: 1 m3 timber\nA1-A3 GWP-total: 141.0 kg CO2e/m3\n",
+    )
+    doc2.save(slab_pdf)
+    doc2.close()
+    ing_slab = ingest_file_to_db(slab_pdf, db, parser_choice="pymupdf")
+    slab_ledger = tmp_path / "slab_ledger.csv"
+    slab_ledger.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"SLAB-1,Timber sheet,100,ft^2,5000,USD,{ing_slab.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(slab_ledger).items)
+
+    res_bridge = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+    )
+    assert res_bridge["supplier_specific_calculated"] == 0
+    assert res_bridge["hitl_flagged"] == 1
+    ext_bridge = db.list_run_extractions(res_bridge["run_id"])[0]
+    assert ext_bridge["triage_state"] == "BLOCKED"
+    assert ext_bridge["theta"] == "1.000000"
+    assert bool(ext_bridge["provenance_complete"]) is True
+    assert any("MISSING_UNIT_BRIDGE" in r for r in ext_bridge["reasons"])
