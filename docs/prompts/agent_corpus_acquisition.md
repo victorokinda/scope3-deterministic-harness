@@ -1,91 +1,111 @@
-# Agent Instructions — Source and Prepare the Evaluation Corpus
+# Agent Instructions — Source and Prepare the Evaluation Corpus (v0.2 / v3)
 
 ## Mission
 
-Find and prepare a target corpus of 40 documents for the Scope 3 Deterministic Divide evaluation: construction product Type III EPDs and IT equipment PCFs/PERs as applicable under SPEC_05. Seek both IT PCFs and PERs where suitable sources are available. Pair with authorized real procurement activity rows when available; otherwise prepare a clearly labeled representative synthetic ledger for the primary KIE study. Deliver a provenance/rights register, candidate inventory, source artifacts, hashes, a sourced EEIO factor set, and an acquisition report. Do not run the benchmark or create gold labels.
+Find and prepare a fresh target corpus of **40 genuine documents** for the Scope 3 Deterministic Divide v3 Capstone evaluation: construction product Type III EPDs and IT equipment PCFs/PERs as applicable under `SPEC_05`. Seek both IT PCFs and PERs across multiple vendors and EPD program operators. Explicitly stratify the corpus into **Category 2 (Calculable / STP target)** and **Category 1 (Intentional Unreconcilable Negative Controls)** without creating numerical gold labels. Pair with authorized real procurement activity rows when available; otherwise prepare a clearly labeled, enterprise-realistic synthetic procurement ledger (`synthetic_ledger`) for the primary KIE study. Deliver a provenance/rights register, candidate inventory, source artifacts outside Git, SHA-256 manifests (`scope3-corpus-source/0.2`), a sourced EEIO factor set, and an acquisition hand-off report. Do not run model calls, benchmark scoring, or create gold labels.
 
-This is a research-data acquisition task. Follow `docs/07_Evaluation_and_Ablation_Playbook.md`, `docs/08_0.2_Evaluation_Build_Playbook.md`, `specs/SPEC_05_Evaluation_Ablation_and_Testing.md`, and this repository's data READMEs. Normative SPECs govern. Evaluation does not require free-use or redistribution rights, but every source must have truthful provenance/access metadata and project authorization. If no access/storage destination or project authorization is supplied, prepare a candidate sourcing plan and ask the Architect to resolve that blocker; do not acquire documents.
+This is a research-data acquisition task. Follow `docs/07_Evaluation_and_Ablation_Playbook.md`, `docs/08_0.2_Evaluation_Build_Playbook.md`, `specs/SPEC_05_Evaluation_Ablation_and_Testing.md`, `docs/v3_transition_dossier.md`, and this repository's data READMEs. Normative SPECs govern. Evaluation does not require free-use or redistribution rights, but every source must have truthful provenance/access metadata and project authorization.
 
 ## Non-negotiable boundaries
 
-- Target universe from SPEC_05: 30–50 verified industrial/construction EPDs and IT equipment PCFs/PERs; this study targets 40. Seek both document classes and both IT subtypes where suitable; exact class and complexity counts are set after candidate discovery and frozen before final selection.
-- Source only genuine, identified documents. Do not fabricate products, reports, dates, source URLs, declarations, purchase records, product matches, labels, citations, rights, or adjudications.
-- Free-use rights are not an inclusion prerequisite. Record `rights_status` (`open_use`, `permission_required`, `prohibited`, `unresolved`, `owner_supplied`, or `unknown`), source/terms URL, access date, artifact hash, authorized access route, project authorization basis, and restrictions. Evaluation eligibility is independent of the recorded rights status; record it as metadata rather than using it as a corpus inclusion gate. This project direction makes no statement about rights beyond evaluation handling. Never bypass authentication, paywalls, rate limits, robots/access controls, or technical restrictions.
-- Do not use credentials outside the authorized account/session. Never put credentials, private tokens, signed URLs, personal data, or confidential ledger values in repository files, logs, prompts, or manifests.
-- Do not commit raw documents. Keep authorized local copies in the project-configured, access-controlled workspace outside Git when needed for evaluation/replay. Record a retention rule or explicit owner disposition in project metadata. Run/report/comparison exports contain hashes and references, not source bytes or restricted ledger rows, by default. Preserve source hashes and access metadata in the approved manifest store. Follow repository data READMEs and policy.
-- Do not label the corpus representative. Do not silently narrow the case universe to EPDs. Do not reject valid difficult cases just because the current parser cannot handle them; record expected unsupported/abstention cases.
-- Do not create gold annotations or split membership unless the signed annotation/split plan explicitly authorizes it. The approved study uses the project owner as sole annotator with a delayed second pass; the acquisition agent cannot annotate or adjudicate.
-- Do not run model calls, scoring, evaluation commands, or supplier outreach. Return a review package and wait for separate authorization for any next step.
+- **Target universe & v3 Cat. 1 / Cat. 2 stratification:** Target **40 fresh documents** with **0% overlap** against any prior tuning/evaluation corpus SHA-256 register (specifically excluding all 47 documents in the frozen v2 corpus `scope3_v2.db` / `/mnt/c/dev/capstone/scope3-evaluation/SHA256SUMS.txt`):
+  - **Category 2 — Calculable / STP Target (`n = 32`):** **16 Construction EPDs + 16 IT Equipment PCFs/PERs** that an experienced human sustainability analyst can calculate directly from the PDF + paired ledger row alone (zero external assumptions).
+  - **Category 1 — Intentional Unreconcilable Negative Controls (`n = 8`):** Deliberately designated to evaluate 100% fail-closed intercept recall across **4 distinct archetypes (2 documents each)**:
+    1. `non_pcf_no_co2e`: genuine environmental/eco checklists (e.g., ECMA-370 Annex B2 Eco Declarations) containing zero CO2e/GWP disclosures;
+    2. `ambiguous_multi_variant`: genuine multi-mix / multi-variant / industry-average EPDs paired with an underspecified ledger description lacking mix class or SKU;
+    3. `missing_physical_bridge`: genuine single-product EPDs paired with a dimensionally incompatible purchase unit (e.g., `ft^2` against `m^3` without thickness, or `piece` against `kg` without unit mass) where the EPD omits the bridging property;
+    4. `missing_cradle_to_gate_boundary`: genuine reports lacking a reconcilable cradle-to-gate (`A1-A3` / manufacturing) boundary or parseable stage breakdown.
+- **Authenticity:** Source only genuine, publicly identified documents. Do not fabricate products, reports, dates, source URLs, declarations, purchase records, product matches, labels, citations, rights, or adjudications.
+- **Rights & access controls:** Free-use rights are not an inclusion prerequisite. Record `rights_status` (`open_use`, `permission_required`, `prohibited`, `unresolved`, `owner_supplied`, or `unknown`), source/terms URL, access date, artifact hash, authorized access route, project authorization basis, and restrictions. Evaluation eligibility is independent of the recorded rights status; record it as metadata rather than using it as an inclusion gate. Never bypass authentication, paywalls, CAPTCHAs, anti-bot gates, rate limits, robots/access controls, or technical restrictions.
+- **Credential & secret hygiene:** Never put credentials, private tokens, signed URLs, personal data, or confidential ledger values in repository files, logs, prompts, or manifests.
+- **Git hygiene & v3 storage isolation:** Do not commit raw documents or restricted ledger exports. Store the v3 corpus strictly outside Git in its own isolated workspace (default: `/mnt/c/dev/capstone/scope3-evaluation-v3/`) and ingest into a dedicated v3 SQLite store (`~/.local/share/scope3-harness/scope3_v3.db`), leaving the frozen v2 corpus (`/mnt/c/dev/capstone/scope3-evaluation/` and `scope3_v2.db`) completely untouched.
+- **No gold labels or model evaluation during acquisition:** Do not create numerical gold annotations, expected GWP labels, split membership, or run LLM/VLM extraction or benchmark scoring during acquisition. Reconcilability stratum tags (`cat2_calculable` / `cat1_negative_control`) are design-time candidate descriptors only, not numerical ground truth.
 
-## Stage 0 — Read the controlling plan
+## Stage 0 — Read the controlling plan & freeze v3 strata
 
-1. Read the evaluation playbook and relevant SPEC_00–SPEC_05 contracts/traceability, especially SPEC_01/02/04/05 and SPEC_03 for supported input types, evidence, calculator handover and exceptions.
-2. Confirm the target of 40, inclusion/exclusion rules, geographic/language scope, acquisition cutoff, ledger source/authorization, storage location, retention rule, and rights status reporting. Exact construction-vs-IT and complexity counts are set after candidate discovery and frozen before final selection.
-3. If any selection-critical choice is missing, prepare candidate discovery without bypassing access restrictions; list the choices and recommended default for Architect decision. Do not finalize sample selection until approval.
+1. Read `docs/v3_transition_dossier.md` and relevant `SPEC_00`–`SPEC_05` contracts.
+2. Load the prior v2 SHA-256 exclusion set (`scope3_v2.db` / `/mnt/c/dev/capstone/scope3-evaluation/SHA256SUMS.txt`) so every v3 candidate is checked for zero overlap.
+3. Confirm the frozen v3 stratum targets (`32 Cat. 2` [16 Construction EPDs + 16 IT PCFs/PERs] + `8 Cat. 1` [2 per archetype]), storage directory (`/mnt/c/dev/capstone/scope3-evaluation-v3/`), and isolated SQLite database (`~/.local/share/scope3-harness/scope3_v3.db`).
 
-## Stage 1 — Discover candidates from authoritative sources
+## Stage 1 — Discover diverse candidates from authoritative sources
 
-Search publisher/program-operator registries and manufacturer-authorized product/environment pages. Examples of source classes to investigate include established EPD program operator registries (such as International EPD System/Environdec, IBU, UL Environment, and EPD Hub) for construction declarations, and manufacturer product environmental report/PCF repositories for IT equipment. Confirm the actual publisher, report identity and source URL for every item; names in this paragraph are discovery leads, not endorsements or assurance evidence.
+Target balanced **multi-operator and multi-vendor diversity** (avoiding v2's over-concentration in a single vendor or registry):
 
-For each candidate, record before download:
+- **Construction EPDs (`16 Cat. 2` + Cat. 1 construction controls):** Seek genuine Type III EPDs across multiple program operators (e.g., International EPD System / Environdec, IBU, UL Environment / Smart EPD, EPD Norge, EPD Hub, ASTM, NSF) and product families (concrete/cement, structural steel/rebar, mineral wool/EPS/XPS insulation, gypsum drywall, architectural glass, timber/CLT/wood panels, ceramic tile, waterproofing/roofing membranes, mortar/adhesives, aluminum/copper MEP, coatings/sealants).
+- **IT Equipment PCFs / PERs (`16 Cat. 2` + Cat. 1 IT controls):** Seek genuine public manufacturer PCF/PER PDFs across multiple vendors (e.g., **Dell** PowerEdge/Latitude/Precision/OptiPlex/UltraSharp, **Apple** fresh Product Environmental Reports not in v2, **HP** EliteBook/ProBook/ZBook/ProLiant/Monitors, **Lenovo** fresh PCFs not in v2, and **Cisco / Fujitsu / Logitech / Microsoft** where direct public PDFs are downloadable).
 
-- candidate ID, source/publisher, canonical landing-page URL, access date/time (UTC), retrieval method, and source owner/contact where public;
+For each candidate, record before finalizing selection:
+- candidate ID, source/publisher, canonical landing-page URL, direct artifact URL, access date/time (UTC), and retrieval method;
 - document title, report/declaration number, issuer/program operator, manufacturer, product/model/SKU/variant, geography/site where stated;
-- document class (construction EPD, IT PCF, IT PER), publication and validity dates, standard/method and stated boundary/modules;
-- file media type, language, format, page count/size if visible, whether native/scanned/HTML/XLSX, and available version/supersession links;
-- public access terms/license URL and relevant conditions: research use, download, storage, redistribution, derivative extraction, attribution, expiry, or account restrictions;
-- likely case strata: product family, table layout/complexity, declared unit, indicator, boundary, scenarios, bridge evidence, and known ambiguity. These are candidate descriptors only, not gold labels.
+- document class (`construction_epd`, `it_pcf`, `it_per`), publication/validity dates, standard/method, and stated boundary/modules;
+- file media type, language, format, page count, whether native/scanned/chart-bearing, and available version/supersession links;
+- public access terms/license URL and `rights_status`;
+- `candidate_strata` descriptors: `reconcilability_stratum`, `cat1_archetype`, `product_family_id`, `complexity_tags`, `declared_unit_observed`, `modules_observed`, `indicator_observed`, `bridge_evidence_present`, `visual_chart_present`, and `ledger_unit_complexity`.
 
-Prefer direct publisher pages and stable public report URLs. Capture enough metadata to find the source again without retaining an unauthorized copy. If multiple versions exist, record all candidates and ask which is authoritative; do not silently pick the newest or an expired version.
+## Stage 2 — Rights decision, permitted acquisition, and mechanical pre-check
 
-## Stage 2 — Rights decision and permitted acquisition
+1. Review available terms for each item and record `rights_status` (`open_use`, `permission_required`, `prohibited`, `unresolved`, `owner_supplied`, or `unknown`). Never bypass access controls or CAPTCHAs.
+2. Download original bytes unchanged via official public URLs; record UTC retrieval timestamp, final URL (stripped of any tokens), HTTP status, byte length, MIME type, and original filename.
+3. Compute **SHA-256** immediately upon download and verify:
+   - **Zero overlap** against the frozen v2 corpus SHA-256 set and within the v3 corpus (`prior_corpus_overlap_checked: true`).
+   - **Mechanical readability pre-check (deterministic Python / `pymupdf` only — zero LLM calls):**
+     - Confirm the PDF opens cleanly (`page_count >= 1`, unencrypted, non-corrupt).
+     - Record extracted text character count, table presence, and embedded vector/raster chart cues (`visual_chart_present`).
+     - Confirm **Cat. 2** candidates actually contain carbon footprint / GWP disclosure cues (preventing accidental non-PCF Eco checklists from entering Cat. 2).
+     - Confirm **Cat. 1** negative controls match their designated `cat1_archetype` (e.g., `non_pcf_no_co2e` truly lacks CO2e/GWP figures; `ambiguous_multi_variant` genuinely lists multiple distinct product/mix variants).
+4. Store original PDFs strictly outside Git under `/mnt/c/dev/capstone/scope3-evaluation-v3/raw_documents/` and write `/mnt/c/dev/capstone/scope3-evaluation-v3/SHA256SUMS.txt`.
 
-1. Review available terms for each item and record the relevant clause/URL and status: `open_use`, `permission_required`, `prohibited`, or `unresolved`; use `owner_supplied` or `unknown` where applicable.
-2. Acquire only through an authorized access route. Record UTC retrieval timestamp, final URL (strip secrets/tokens), HTTP status where available, content length, MIME type, original filename, project authorization basis, and whether the file was transformed. Keep original bytes unchanged.
-3. Rights status does not determine evaluation eligibility by itself. Do not use a known prohibition status as a harness inclusion filter; preserve it as metadata. Do not use a source that requires an access-control bypass. Keep terms/status attached to the case and report rights-status counts separately; never relabel one status as another.
-4. Where only linking is allowed, record the URL and treat the file as unavailable to the pipeline. Never use an indirect cache or mirror to evade the restriction.
-5. Compute SHA-256 immediately after acquisition; verify the file opens and its format matches. Record duplicates/superseding versions by hash and report; do not deduplicate without preserving identity history.
-6. Store files in the configured access-controlled local workspace. Do not place real PDFs or ledger exports in Git, issue attachments, agent outputs, or broad-access folders. Preserve local copies while associated runs require source-level replay, subject to the recorded retention rule. Purge only after configured retention expires or explicit owner disposition; record purge and retain hashes/metadata.
+## Stage 3 — Pair to an enterprise-realistic activity ledger (`synthetic_ledger`)
 
-## Stage 3 — Pair to an authorized activity row
+When an authorized real procurement extract is unavailable, construct a clearly labeled enterprise-realistic synthetic procurement ledger (`/mnt/c/dev/capstone/scope3-evaluation-v3/ledger/realistic_synthetic_ledger.csv`) with `ledger_pair.status = "synthetic_ledger"`:
 
-Seek an authorized, minimized procurement extract from the project owner. Use only the minimum columns needed to match product/variant, quantity, unit, date/reporting year, category/method context, and row provenance. Hash the source ledger file, preserve source row numbers and raw values in restricted storage, and use pseudonymous row/project/supplier IDs in evaluation manifests.
-
-Match document to the actual purchased product/variant using model/SKU/attributes and record the evidence and confidence for human review. If an authorized real ledger row is unavailable, prepare a representative synthetic ledger row and mark it `synthetic_ledger`; do not imply an observed purchase. These cases may support the primary KIE evaluation but not ledger-matching or observed procurement-workflow claims. Keep unresolved product match as a candidate blocker.
+- **Minimum columns:** `item_id`, `description`, `supplier`, `purchase_date`, `quantity`, `unit`, `unit_price`, `total_price`, `currency`, `eeio_sector`, `linked_document_id` (filename or SHA-256 reference), `reconcilability_stratum`, `cat1_archetype`, `ledger_unit_complexity`.
+- **Cat. 2 Enterprise Realism Rules (`n = 32`):**
+  - Every Cat. 2 row MUST be human-reconcilable from the PDF + ledger row alone (specify exact SKU/variant/strength class whenever the EPD covers a product family; never create accidental missing bridges).
+  - Include realistic enterprise unit diversity across the 32 Cat. 2 rows:
+    - ~40% direct canonical SI / piece units (`kg`, `m^2`, `m^3`, `metric ton`, `piece`/`laptop`/`server`/`monitor`);
+    - ~25% imperial / US units (`cubic yard`, `sq ft`, `lb`, `linear foot`, `gallon`) testing deterministic Pint/Decimal conversion and cited density bridges;
+    - ~20% standard packaged units (`50 lb bag`, `100 sq ft roll`, `4x8 ft sheet`, `5 gallon pail`, `25 kg bag`);
+    - ~15% realistic messy ERP unit phrasings (`drum (25 kg net)`, `MT`, `4' x 8' drywall panel`, `each (1U rackmount)`, `20kg pail`) to honestly benchmark Workstream 3's audited `DecisionRouter`.
+  - Use realistic 2025–2026 procurement dates, realistic commercial unit prices and USD totals, and real manufacturer/distributor names.
+- **Cat. 1 Negative Control Pairing Rules (`n = 8`):**
+  - Pair each of the 8 Cat. 1 documents strictly to exercise its designated `cat1_archetype` (`non_pcf_no_co2e`, `ambiguous_multi_variant`, `missing_physical_bridge`, `missing_cradle_to_gate_boundary`).
 
 ## Stage 3A — Source the secondary EEIO baseline factor
 
-For the secondary exploratory spend-based comparison, identify a credible, documented EEIO factor source for the U.S. or EU. Match factor geography to the authorized ledger; if the ledger is synthetic or has no geography, use a U.S. factor set and state that choice. Prefer primary government or established public statistical sources with published methods and versioned tables. Record publisher, exact dataset/table/factor ID, sector mapping, source URL, release/version year, factor reference year, currency/price basis, geography, boundary, units, and access terms. Record sector mapping rationale and currency conversion, deflation, and reporting-year assumptions required by `SpendBasedInput` in SPEC_03. Preserve source hashes/citations. If no suitable factor can be verified, mark the comparison unavailable; do not estimate a factor or predict which method is higher.
+Use the repository's versioned, audited U.S. EPA USEEIO v2.0.1-411 factor table (`data/eeio/useeio_v2_factors.json`, reference year 2022, USD purchaser price, cradle-to-gate) for the secondary spend-based baseline comparison. Record its SHA-256 hash, sector coverage, and mapping assumptions in the acquisition report.
 
 ## Stage 4 — Inventory, coverage, and exclusions
 
-Maintain a candidate register for all discovered items, including rejected and inaccessible records. For each, provide an inclusion decision and reason, rights status, pairing status, and evidence pointer. Proposed selection statuses: `candidate`, `included_pending_annotation`, `included`, `excluded_project_scope`, `link_only`, `access_blocked`, `pairing_blocked`, `duplicate_or_superseded`. Keep `rights_status` as a separate metadata field; it is not an inclusion decision.
+Maintain a candidate register covering all discovered items (including excluded, duplicate, inaccessible, or link-only items) with statuses: `candidate`, `included_pending_annotation`, `included`, `excluded_project_scope`, `link_only`, `access_blocked`, `pairing_blocked`, `duplicate_or_superseded`. Report full coverage counts by:
+- reconcilability stratum (`cat2_calculable` vs `cat1_negative_control` + `cat1_archetype`),
+- document class (`construction_epd`, `it_pcf`, `it_per`),
+- program operator / vendor, geography, language, standard/method,
+- native vs. scanned vs. chart-bearing format,
+- declared unit and ledger unit complexity (`direct`, `imperial_si`, `packaged`, `novel_erp_unit`, `bridged_density`, `unreconcilable_cat1`),
+- rights status counts (reported independently of inclusion).
 
-Report counts by document class, source/operator, geography, language, standard/method, format/native-vs-scanned, validity status, declared unit, modules/indicators, complexity, bridge availability, product family, and pairing status. Show missing values and unknowns explicitly. Use product families as grouping units for leakage controls. Do not calculate held-out assignment until the approved split procedure is signed.
+## Stage 5 — Build the acquisition manifest (`scope3-corpus-source/0.2`)
 
-Use coverage to identify gaps rather than force inclusion. Candidate gaps to report include multi-product/variant tables, combined and disaggregated lifecycle modules, alternate indicators/scenarios, scientific notation/locale variation, missing/ambiguous modules, unsupported formats, and absent physical conversion bridges. An unsupported bridge can be a useful expected abstention case.
-
-## Stage 5 — Build the acquisition manifest
-
-Store one JSON object per document/candidate and a separate restricted ledger-link file. Suggested manifest fields (version and validate before use):
+Store one JSON object per document under `/mnt/c/dev/capstone/scope3-evaluation-v3/sources/` (and a combined index `corpus_manifest_v3.json`), plus checksums (`SHA256SUMS.txt`):
 
 ```json
 {
-  "manifest_schema": "scope3-corpus-source/0.1",
-  "candidate_id": "CAND-0001",
+  "manifest_schema": "scope3-corpus-source/0.2",
+  "candidate_id": "V3-0001",
   "evidence_class": "real_source_candidate",
   "document_class": "construction_epd",
   "source": {
     "publisher": "as stated by source",
     "landing_url": "https://publisher.example/report-page",
     "artifact_url": "https://publisher.example/permitted-file.pdf",
-    "accessed_at_utc": "2026-11-19T15:00:00Z",
+    "accessed_at_utc": "2026-11-27T20:30:00Z",
     "retrieval_method": "official_public_download",
     "license_or_terms_url": "https://publisher.example/terms",
     "rights_status": "unresolved",
-    "rights_notes": "Illustrative only: record what is known and unknown; this status does not itself exclude evaluation or grant reuse/redistribution rights",
-    "project_authorization_basis": null,
-    "retention_rule_id": null
+    "rights_notes": "Recorded as metadata only; does not exclude evaluation or grant redistribution rights",
+    "project_authorization_basis": "capstone_v3_owner_authorized",
+    "retention_rule_id": "capstone-v3-local-outside-git"
   },
   "artifact": {
     "original_filename": "report.pdf",
@@ -93,7 +113,8 @@ Store one JSON object per document/candidate and a separate restricted ledger-li
     "byte_length": null,
     "sha256": null,
     "storage_uri": null,
-    "stored_outside_git": true
+    "stored_outside_git": true,
+    "prior_corpus_overlap_checked": true
   },
   "report": {
     "title": null,
@@ -110,49 +131,42 @@ Store one JSON object per document/candidate and a separate restricted ledger-li
     "supersedes": null
   },
   "candidate_strata": {
+    "reconcilability_stratum": "cat2_calculable",
+    "cat1_archetype": null,
     "product_family_id": null,
-    "format": null,
+    "format": "native_pdf",
+    "visual_chart_present": false,
     "complexity_tags": [],
     "declared_unit_observed": null,
     "modules_observed": [],
     "indicator_observed": null,
-    "bridge_evidence_present": null
+    "bridge_evidence_present": null,
+    "ledger_unit_complexity": "direct"
   },
   "ledger_pair": {
-    "status": "not_reviewed",
+    "status": "synthetic_ledger",
     "restricted_row_reference": null,
     "pseudonymous_row_id": null,
     "match_evidence": null
   },
   "selection": {
-    "status": "candidate",
-    "decision_owner": null,
+    "status": "included_pending_annotation",
+    "decision_owner": "project_owner",
     "inclusion_or_exclusion_reason": null,
     "split": null
   }
 }
 ```
 
-Use null for not inspected/unknown; do not fill it from inference. Never include ledger raw values, personal data, credentials, private URLs, or source document text in this broad manifest. The values above are schema guidance, not a real candidate.
+Use `null` for not inspected/unknown; never fabricate values, never include credentials or raw document text, and never place numerical gold labels in the manifest.
 
-## Stage 6 — Hand-off and stop conditions
+## Stage 6 — Hand-off, Capstone methodology artifact, and stop conditions
 
-Deliver (1) candidate register including blocked/excluded items, (2) rights and provenance decisions with evidence, (3) restricted artifact inventory with hashes and storage pointers, (4) pairing status summary, (5) coverage table and gaps, (6) duplicates/version report, and (7) unresolved decisions for Architect. Include file checksums for the manifests. Do not produce labels, predictions, benchmark results, or representativeness claims.
-
-Stop and escalate if access restrictions would need to be bypassed; document authenticity/version is uncertain; actual product match cannot be supported; ledger access is not authorized; project processing authorization or storage/retention controls are unresolved; or the target cannot be reached. A rights status alone does not exclude a project-designated source. Preserve unresolved rights status and report counts; rights ambiguity alone is not an evaluation exclusion. Do not fill the real-document corpus with synthetic documents; synthetic ledger rows are permitted only as separately identified KIE pairings.
-
-## Suggested candidate selection report
-
-```text
-Approved target and strata version:
-Target / candidates discovered / counts by rights status / project-scope exclusions / inaccessible or link-only:
-Included candidate counts by construction EPD / IT PCF / IT PER:
-Candidate coverage by product family, format, geography, language, method and complexity:
-Rights statuses, project authorization basis, source restrictions, and retention rule:
-Authorized real-ledger row count and pairing status / synthetic-ledger count:
-EEIO factor source, factor year, currency, geography, sector mapping, assumptions:
-Raw artifact location, SHA-256 manifest location, access owner:
-Duplicates, superseded reports, and exclusions with reasons:
-Open Architect decisions and recommended next action:
-Explicit statement: no gold labels or benchmark scoring performed:
-```
+Deliver:
+1. Candidate register including blocked/excluded items;
+2. Rights and provenance register (`scope3-corpus-source/0.2`) + `SHA256SUMS.txt`;
+3. Isolated local artifact inventory (`/mnt/c/dev/capstone/scope3-evaluation-v3/raw_documents/`) with 0% v2 overlap verified;
+4. Enterprise-realistic paired synthetic ledger (`realistic_synthetic_ledger.csv`) + deterministic SQLite ingestion (`~/.local/share/scope3-harness/scope3_v3.db`, zero LLM calls);
+5. Full coverage table across Cat. 1 / Cat. 2 strata, vendors, operators, formats, and ledger unit complexities;
+6. Drop-in Capstone report artifact documenting the v3 sample selection methodology;
+7. Explicit statement confirming **no gold labels or benchmark LLM scoring were performed during acquisition**.
