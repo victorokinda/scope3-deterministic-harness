@@ -96,6 +96,8 @@ def _build_run_config(project_id: str, *, resume_run_id: str | None = None) -> R
         reporting_year=int(st.session_state["reporting_year"]),
         enable_chart_vlm=bool(st.session_state.get("enable_chart_vlm", False)),
         vision_model_id=st.session_state.get("vision_model_id") or None,
+        enable_decision_router=bool(st.session_state.get("enable_decision_router", True)),
+        decision_model_id=st.session_state.get("decision_model_id") or None,
         resume_run_id=resume_run_id,
     )
 

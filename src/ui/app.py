@@ -24,6 +24,7 @@ def _init_session(cfg: dict) -> None:
     defaults = cfg["defaults"]
     env_profile = resolve_model_for_role("default")
     vision_profile = resolve_model_for_role("vision")
+    decision_profile = resolve_model_for_role("decision")
     st.session_state.setdefault("db_path", str(Path(app_cfg["default_db_path"]).expanduser()))
     st.session_state.setdefault("project_id", app_cfg["default_project_id"])
     st.session_state.setdefault("project_name", app_cfg["default_project_name"])
@@ -31,6 +32,10 @@ def _init_session(cfg: dict) -> None:
     st.session_state.setdefault("parser_choice", defaults["parser"])
     st.session_state.setdefault("enable_chart_vlm", bool(defaults["enable_chart_vlm"]))
     st.session_state.setdefault("vision_model_id", vision_profile.model_id)
+    st.session_state.setdefault(
+        "enable_decision_router", bool(defaults.get("enable_decision_router", True))
+    )
+    st.session_state.setdefault("decision_model_id", decision_profile.model_id)
     st.session_state.setdefault("model_provider", env_profile.provider)
     st.session_state.setdefault("model_id", env_profile.model_id)
     st.session_state.setdefault("model_version", env_profile.model_version)

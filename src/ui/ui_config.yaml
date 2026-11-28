@@ -21,6 +21,7 @@ defaults:
   parser: "pymupdf"
   parser_options: ["pymupdf", "docling"]
   enable_chart_vlm: false
+  enable_decision_router: true
   target_f1: 0.95
   hitl_threshold: 0.90
   reporting_year: 2022

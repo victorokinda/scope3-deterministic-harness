@@ -12,7 +12,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
-from ..calculator.eeio import calculate_spend_baseline
+from ..calculator.eeio import calculate_spend_baseline, load_eeio_table, match_eeio_factor
 from ..calculator.engine import calculate_line
 from ..calculator.units import DECIMAL_PRECISION, UnitRegistry, map_unit
 from ..exceptions import CalculatorError
@@ -26,6 +26,7 @@ from ..ingestion.parsers import (
     ParsedPage,
     TableCell,
 )
+from ..ingestion.pipeline import infer_document_category_with_margin
 from ..models.calculation import ActivityInput, SelectedMetric
 from ..models.enums import (
     CalculationMethod,
@@ -35,6 +36,7 @@ from ..models.enums import (
     TriageState,
 )
 from ..models.extraction import EPDExtractionResult
+from ..routing.decision_router import DecisionRouter, OpenAIDecisionClient
 from ..store.db import HarnessDB
 from ..triage.router import route_case
 from ..verification.judge import judge_extraction
@@ -67,6 +69,9 @@ class RunConfig:
     enable_chart_vlm: bool = False
     vision_model_id: str | None = None
     vision_endpoint: str | None = None
+    enable_decision_router: bool = True
+    decision_model_id: str | None = None
+    decision_endpoint: str | None = None
     pcf_statistic_policy: str = "headline_95th"
     resume_run_id: str | None = None
 
@@ -1202,6 +1207,7 @@ def _build_supplier_calculation(
     chart_findings: list[dict[str, Any]] | None = None,
     override_value: Decimal | None = None,
     override_unit: str | None = None,
+    decision_router: DecisionRouter | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Bridge a passed KIE extraction + ledger item into deterministic engine.calculate_line."""
     if not item.get("quantity") or not item.get("unit"):
@@ -1265,7 +1271,24 @@ def _build_supplier_calculation(
 
     orig_qty = Decimal(str(item["quantity"]))
     eff_qty, eff_unit_raw, pkg_meta = _parse_packaged_purchase_unit(orig_qty, str(item["unit"]))
-    purchase_unit_mapped = map_unit(eff_unit_raw)
+    decision_unit_meta: dict[str, Any] = {}
+    try:
+        purchase_unit_mapped = map_unit(eff_unit_raw)
+    except CalculatorError:
+        if decision_router is None:
+            raise
+        routed_unit = decision_router.route_purchase_unit(
+            quantity=orig_qty,
+            unit_raw=str(item["unit"]),
+            description=str(item.get("description") or ""),
+            target_factor_unit=factor_unit,
+        )
+        if not routed_unit.accepted or routed_unit.effective_quantity is None or not routed_unit.resolved_unit:
+            raise
+        eff_qty = routed_unit.effective_quantity
+        eff_unit_raw = routed_unit.resolved_unit
+        purchase_unit_mapped = map_unit(eff_unit_raw)
+        decision_unit_meta = {"decision_unit_routing": routed_unit.routing_meta}
 
     selected = SelectedMetric(
         value_id=claim.value_id,
@@ -1331,6 +1354,7 @@ def _build_supplier_calculation(
         "declared_unit_quantity": str(declared_qty),
         "bridge_properties_available": len(scoped_props),
         **pkg_meta,
+        **decision_unit_meta,
         **chart_derivation,
     }
     return calc_result, unit_conv
@@ -1352,10 +1376,33 @@ def _extract_and_judge_item(
     resolved_model: Any,
     client_factory: Callable[[dict[str, Any]], StructuredExtractionClient] | None,
     pause_event: threading.Event | None = None,
+    decision_router: DecisionRouter | None = None,
 ) -> dict[str, Any]:
     """Thread-safe worker: runs KIE + deterministic judge (NO SQLite writes or UI callbacks)."""
     category = doc_row["category"]
     parsed_doc = parsed_document_from_db(doc_row)
+    category_routing_meta: dict[str, Any] = {}
+    if decision_router is not None and config.skill_path is None:
+        text_sample = " ".join(b.text for p in parsed_doc.pages[:3] for b in p.blocks)
+        heur_cat, margin = infer_document_category_with_margin(
+            str(doc_row.get("filename") or ""), text_sample
+        )
+        if margin <= 1:
+            cat_out = decision_router.route_document_category(
+                filename=str(doc_row.get("filename") or ""),
+                text_sample=text_sample,
+                heuristic_category=heur_cat,
+                heuristic_margin=margin,
+            )
+            if cat_out.called_model:
+                category = cat_out.category
+                category_routing_meta = {
+                    "category_routed_by_decision_model": True,
+                    "decision_model_id": cat_out.model_id,
+                    "routed_category": cat_out.category,
+                    "confidence": str(cat_out.confidence),
+                    "rationale": cat_out.rationale,
+                }
     skill = _resolve_skill(category, config.skill_path)
     profile = ExtractionProfile(
         profile_id="v2-supplier-emissions",
@@ -1493,6 +1540,8 @@ def _extract_and_judge_item(
         "item": item,
         "doc_row": doc_row,
         "skill": skill,
+        "resolved_category": category,
+        "category_routing_meta": category_routing_meta,
         "extraction_result": extraction_result,
         "judge_passed": judge_passed,
         "prov_complete": prov_complete,
@@ -1509,6 +1558,7 @@ def run_v2_pipeline(
     client_factory: Callable[[dict[str, Any]], StructuredExtractionClient] | None = None,
     on_event: EventCallback | None = None,
     pause_event: threading.Event | None = None,
+    decision_router: DecisionRouter | None = None,
 ) -> dict[str, Any]:
     """Run the full v2 pipeline item-by-item with cooperative pause & SQLite checkpoint resume."""
     from ..config import resolve_model_for_role
@@ -1526,7 +1576,23 @@ def run_v2_pipeline(
         api_key_env=config.api_key_env,
         env_file=config.env_file,
     )
+    active_router = decision_router
+    if (
+        active_router is None
+        and config.enable_decision_router
+        and resolved_model.provider != "offline"
+        and client_factory is None
+    ):
+        dec_client = OpenAIDecisionClient(
+            model_id=config.decision_model_id,
+            endpoint=config.decision_endpoint,
+            env_file=config.env_file,
+        )
+        if dec_client.is_configured:
+            active_router = DecisionRouter(dec_client)
+
     items = db.list_ledger_items(config.project_id)
+    eeio_catalog = load_eeio_table()
 
     def emit(msg: str, progress: float, stage: str = "pipeline") -> None:
         if on_event:
@@ -1551,6 +1617,8 @@ def run_v2_pipeline(
             "hitl_flagged": ckpt["hitl_flagged"],
             "total_spend_kg_co2e": ckpt["total_spend_kg_co2e"],
             "total_supplier_kg_co2e": ckpt["total_supplier_kg_co2e"],
+            "decision_router_calls": 0,
+            "prescreened_non_pcf": 0,
             "decisions": [],
         }
         emit(
@@ -1574,6 +1642,8 @@ def run_v2_pipeline(
             "hitl_flagged": 0,
             "total_spend_kg_co2e": Decimal("0"),
             "total_supplier_kg_co2e": Decimal("0"),
+            "decision_router_calls": 0,
+            "prescreened_non_pcf": 0,
             "decisions": [],
         }
 
@@ -1589,13 +1659,32 @@ def run_v2_pipeline(
 
         if item.get("total_price") and item_id not in done_spend_ids:
             try:
+                effective_sector_hint = item.get("eeio_sector")
+                eeio_router_meta: dict[str, Any] = {}
+                if active_router is not None:
+                    pre_match = match_eeio_factor(desc, effective_sector_hint, factors=eeio_catalog)
+                    if pre_match.match_basis == "general_construction_fallback":
+                        eeio_out = active_router.route_eeio_sector(
+                            description=desc, catalog=eeio_catalog
+                        )
+                        if eeio_out.called_model:
+                            stats["decision_router_calls"] += 1
+                        if eeio_out.factor_id:
+                            effective_sector_hint = eeio_out.factor_id
+                            eeio_router_meta = {
+                                "eeio_routed_by_decision_model": True,
+                                "decision_model_id": eeio_out.model_id,
+                                "confidence": str(eeio_out.confidence),
+                                "rationale": eeio_out.rationale,
+                            }
                 spend_res, eeio_match = calculate_spend_baseline(
                     ledger_row_id=item_id,
                     description=desc,
                     spend_amount=Decimal(str(item["total_price"])),
                     currency=item.get("currency") or "USD",
                     reporting_year=config.reporting_year,
-                    sector_hint=item.get("eeio_sector"),
+                    sector_hint=effective_sector_hint,
+                    factors=eeio_catalog,
                 )
                 db.save_calculation(
                     run_id=run_id,
@@ -1615,6 +1704,7 @@ def run_v2_pipeline(
                         "match_basis": eeio_match.match_basis,
                         "matched_keyword": eeio_match.matched_keyword,
                         "source": eeio_match.factor.source,
+                        **eeio_router_meta,
                     },
                 )
                 stats["spend_baseline_calculated"] += 1
@@ -1655,7 +1745,68 @@ def run_v2_pipeline(
             "kie_total": total_linked_jobs,
             "kie_completed": completed_kie_count,
             "kie_remaining": max(total_linked_jobs - completed_kie_count, 0),
+            "decision_router_calls": stats["decision_router_calls"],
+            "prescreened_non_pcf": stats["prescreened_non_pcf"],
         }
+
+    # Phase 1.25: Conservative fail-open Cat. 1 pre-screener to skip VLM/KIE on obvious non-PCF checklists
+    if active_router is not None and kie_jobs and not _is_paused():
+        kept_jobs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for item, doc_row in kie_jobs:
+            if _is_paused():
+                kept_jobs.append((item, doc_row))
+                continue
+            pre_out = active_router.prescreen_non_pcf_document(
+                filename=str(doc_row.get("filename") or ""),
+                parsed_doc=parsed_document_from_db(doc_row),
+                category=str(doc_row.get("category") or "construction_epd"),
+            )
+            if pre_out.called_model:
+                stats["decision_router_calls"] += 1
+            if pre_out.skip_kie:
+                completed_kie_count += 1
+                stats["hitl_flagged"] += 1
+                stats["prescreened_non_pcf"] += 1
+                skill_meta = _resolve_skill(str(doc_row.get("category") or "construction_epd"), config.skill_path)
+                ext_id = db.save_extraction(
+                    run_id=run_id,
+                    document_id=doc_row["document_id"],
+                    ledger_item_id=item["item_id"],
+                    skill_id=skill_meta.skill_id,
+                    skill_sha256=skill_meta.sha256,
+                    model_id=pre_out.model_id or active_router.client.model_id,
+                    payload={},
+                    provenance={
+                        "document_filename": doc_row["filename"],
+                        "document_sha256": doc_row["sha256"],
+                        "prescreened_non_pcf": True,
+                        "decision_model_id": pre_out.model_id,
+                        "prescreen_confidence": str(pre_out.confidence),
+                        "prescreen_rationale": pre_out.rationale,
+                    },
+                )
+                reason_msg = (
+                    f"[NON_PCF_NO_CO2E] Pre-screened by decision router ({pre_out.model_id}, "
+                    f"conf={pre_out.confidence}): {pre_out.rationale}"
+                )
+                db.save_judgement(
+                    run_id=run_id,
+                    extraction_id=ext_id,
+                    passed=False,
+                    triage_state=TriageState.BLOCKED.value,
+                    theta="0.000000",
+                    provenance_complete=False,
+                    reasons=[reason_msg],
+                )
+                db.update_run_status(run_id, "running", _build_summary())
+                emit(
+                    f"[Pre-screen] {item['item_id']} ({doc_row['filename']}): BLOCKED [NON_PCF_NO_CO2E] — skipped full KIE/VLM",
+                    0.15,
+                    "hitl",
+                )
+                continue
+            kept_jobs.append((item, doc_row))
+        kie_jobs = kept_jobs
 
     # Phase 1.5 (optional VLM chart enrichment on IT PCFs & raster-table EPDs when enabled)
     if (
@@ -1735,6 +1886,10 @@ def run_v2_pipeline(
         item = result["item"]
         doc_row = result["doc_row"]
         skill = result["skill"]
+        resolved_category: str = result.get("resolved_category") or doc_row["category"]
+        cat_routing_meta: dict[str, Any] = result.get("category_routing_meta") or {}
+        if cat_routing_meta.get("category_routed_by_decision_model"):
+            stats["decision_router_calls"] += 1
         extraction_result: EPDExtractionResult | None = result["extraction_result"]
         judge_passed: bool = result["judge_passed"]
         prov_complete: bool = result["prov_complete"]
@@ -1762,6 +1917,7 @@ def run_v2_pipeline(
                 "skill_version": skill.version,
                 "skill_sha256": skill.sha256,
                 "chart_findings": doc_row.get("chart_findings", []),
+                **cat_routing_meta,
             },
         )
         db.save_judgement(
@@ -1780,9 +1936,12 @@ def run_v2_pipeline(
                     item=item,
                     extraction=extraction_result,
                     reporting_year=config.reporting_year,
-                    category=doc_row["category"],
+                    category=resolved_category,
                     chart_findings=doc_row.get("chart_findings") or [],
+                    decision_router=active_router,
                 )
+                if "decision_unit_routing" in unit_conv:
+                    stats["decision_router_calls"] += 1
                 db.save_calculation(
                     run_id=run_id,
                     ledger_item_id=item_id,
@@ -1867,6 +2026,7 @@ def run_v2_pipeline(
                 resolved_model=resolved_model,
                 client_factory=client_factory,
                 pause_event=pause_event,
+                decision_router=active_router,
             )
             _persist_and_calculate(completed_kie_count + 1, total_progress_denom, res)
     else:
@@ -1895,6 +2055,7 @@ def run_v2_pipeline(
                         resolved_model=resolved_model,
                         client_factory=client_factory,
                         pause_event=pause_event,
+                        decision_router=active_router,
                     )
                 )
             while in_flight:
@@ -1918,6 +2079,7 @@ def run_v2_pipeline(
                             resolved_model=resolved_model,
                             client_factory=client_factory,
                             pause_event=pause_event,
+                            decision_router=active_router,
                         )
                     )
 

@@ -42,7 +42,8 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                 f"Gateway: `{env_info['base_url']}` | "
                 f"API key: **{'Configured' if env_info['api_key_configured'] else 'Missing'}** | "
                 f"Default KIE: `{env_info['default_model_id']}` | "
-                f"Vision VLM: `{env_info['vision_model_id']}`"
+                f"Vision VLM: `{env_info['vision_model_id']}` | "
+                f"Decision router: `{env_info['decision_model_id']}`"
             )
             st.caption(
                 f"Capstone tiers — Frontier: `{env_info['frontier_model_id']}` | "
@@ -99,6 +100,17 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                 value=st.session_state.get("vision_model_id", st.session_state["model_id"]),
                 placeholder="Blank uses active KIE model or .env VISION_MODEL_ID",
                 key="cfg_vision_model_id",
+            )
+            enable_decision_router = st.toggle(
+                "Enable cheap decision/routing model fallback (units, pre-screen, category, EEIO)",
+                value=bool(st.session_state.get("enable_decision_router", True)),
+                key="cfg_decision_router",
+            )
+            decision_model_id = st.text_input(
+                "Decision router model ID (override .env DECISION_MODEL_ID)",
+                value=st.session_state.get("decision_model_id", "qwen/qwen3.7-flash:floor"),
+                placeholder="e.g. qwen/qwen3.7-flash:floor",
+                key="cfg_decision_model_id",
             )
         with col2:
             provider_options = defaults["provider_options"]
@@ -173,6 +185,8 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
             st.session_state["parser_choice"] = parser_choice
             st.session_state["enable_chart_vlm"] = enable_chart_vlm
             st.session_state["vision_model_id"] = vision_model_id.strip()
+            st.session_state["enable_decision_router"] = enable_decision_router
+            st.session_state["decision_model_id"] = decision_model_id.strip()
             st.session_state["model_provider"] = model_provider
             st.session_state["model_id"] = model_id.strip()
             st.session_state["model_endpoint"] = model_endpoint.strip()

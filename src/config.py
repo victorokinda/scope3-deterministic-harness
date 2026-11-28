@@ -16,10 +16,13 @@ from .models.config import ModelConfig
 
 _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
+DEFAULT_DECISION_MODEL_ID = "qwen/qwen3.7-flash:floor"
+
 ROLE_MODEL_ENV_KEYS: dict[str, tuple[str, ...]] = {
     "default": ("SCOPE3_MODEL_ID",),
     "optimize": ("SCOPE3_MODEL_ID",),
     "vision": ("VISION_MODEL_ID", "SCOPE3_MODEL_ID"),
+    "decision": ("DECISION_MODEL_ID",),
     "frontier": ("FRONTIER_MODEL_ID", "SCOPE3_MODEL_ID"),
     "mid": ("MIDTIER_MODEL_ID", "SCOPE3_MODEL_ID"),
     "budget": ("BUDGETTIER_MODEL_ID", "SCOPE3_MODEL_ID"),
@@ -29,6 +32,7 @@ ROLE_OVERRIDE_PREFIX: dict[str, str] = {
     "default": "SCOPE3",
     "optimize": "SCOPE3",
     "vision": "VISION",
+    "decision": "DECISION",
     "frontier": "FRONTIER",
     "mid": "MIDTIER",
     "budget": "BUDGETTIER",
@@ -163,6 +167,13 @@ def resolve_model_for_role(
     resolved_endpoint = (endpoint or "").strip() or _first_nonempty(
         env, (f"{prefix}_BASE_URL", "OPENAI_BASE_URL")
     )
+    if role_key == "decision" and not resolved_model_id:
+        if resolved_endpoint and "openrouter.ai" in resolved_endpoint.casefold():
+            resolved_model_id = DEFAULT_DECISION_MODEL_ID
+        else:
+            resolved_model_id = _first_nonempty(
+                env, ("BUDGETTIER_MODEL_ID", "SCOPE3_MODEL_ID")
+            ) or DEFAULT_DECISION_MODEL_ID
 
     api_key_candidates: list[str] = []
     if api_key_env:
@@ -208,10 +219,18 @@ def resolve_model_for_role(
     seed_raw = (env.get("SCOPE3_MODEL_SEED") or "42").strip()
     seed = int(seed_raw) if seed_raw.isdigit() else None
     temp_raw = (env.get("SCOPE3_MODEL_TEMPERATURE") or "0.0").strip()
-    effort_raw = (
-        _first_nonempty(env, (f"{prefix}_REASONING_EFFORT", "SCOPE3_REASONING_EFFORT")) or "low"
-    ).casefold()
-    reasoning_effort = None if effort_raw in {"default", "off", "unset"} else effort_raw
+    if role_key == "decision":
+        dec_effort = _first_nonempty(env, ("DECISION_REASONING_EFFORT",))
+        reasoning_effort = (
+            None
+            if not dec_effort or dec_effort.casefold() in {"default", "off", "unset", "none"}
+            else dec_effort.casefold()
+        )
+    else:
+        effort_raw = (
+            _first_nonempty(env, (f"{prefix}_REASONING_EFFORT", "SCOPE3_REASONING_EFFORT")) or "low"
+        ).casefold()
+        reasoning_effort = None if effort_raw in {"default", "off", "unset"} else effort_raw
 
     return ResolvedModelProfile(
         role=role_key,
@@ -276,6 +295,7 @@ def env_status_summary(env_file: Path | str = ".env") -> dict[str, Any]:
     env = _merged_env(env_file)
     default_prof = resolve_model_for_role("default", env_file=env_file)
     vision_prof = resolve_model_for_role("vision", env_file=env_file)
+    decision_prof = resolve_model_for_role("decision", env_file=env_file)
     frontier_prof = resolve_model_for_role("frontier", env_file=env_file)
     mid_prof = resolve_model_for_role("mid", env_file=env_file)
     budget_prof = resolve_model_for_role("budget", env_file=env_file)
@@ -286,6 +306,7 @@ def env_status_summary(env_file: Path | str = ".env") -> dict[str, Any]:
         "api_key_configured": default_prof.api_key is not None,
         "default_model_id": default_prof.model_id,
         "vision_model_id": vision_prof.model_id,
+        "decision_model_id": decision_prof.model_id,
         "frontier_model_id": frontier_prof.model_id,
         "midtier_model_id": mid_prof.model_id,
         "budgettier_model_id": budget_prof.model_id,

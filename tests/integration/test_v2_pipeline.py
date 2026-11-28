@@ -1042,3 +1042,94 @@ def test_kie_pipeline_pause_and_sqlite_checkpoint_resume(tmp_path: Path) -> None
                 resume_run_id="run-does-not-exist",
             ),
         )
+
+
+def test_v3_decision_router_end_to_end_unit_eeio_and_prescreen(tmp_path: Path) -> None:
+    import pymupdf
+    from src.calculator.eeio import load_eeio_table
+    from src.routing.decision_router import DecisionRouter
+
+    db = HarnessDB(tmp_path / "decision_router.db")
+    # 1. Valid EPD paired with novel ERP unit '25kg sack' + unmatched EEIO description
+    epd_pdf = tmp_path / "mortar_epd.pdf"
+    _create_sample_epd_pdf(epd_pdf)
+    ing_epd = ingest_file_to_db(epd_pdf, db, parser_choice="pymupdf")
+
+    # 2. Text-rich ECMA-370 Eco Declaration with ZERO CO2e data (should be pre-screened to BLOCKED)
+    eco_pdf = tmp_path / "ecma370_eco.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text(
+        (72, 72),
+        (
+            "THE ECO DECLARATION ECMA-370 Annex B2 Environmental Attributes\n"
+            "Legal requirements, RoHS compliance, acoustic noise 24 dB, standby power 1.2 W.\n"
+        )
+        * 10,
+    )
+    doc.save(eco_pdf)
+    doc.close()
+    ing_eco = ingest_file_to_db(eco_pdf, db, parser_choice="pymupdf")
+
+    ledger_csv = tmp_path / "router_ledger.csv"
+    ledger_csv.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"DR-001,Acme Ultrabond 9000,10,drum (25 kg net),5000,USD,{ing_epd.document_id}\n"
+        f"DR-002,Acme Terminal 4200,5,piece,2500,USD,{ing_eco.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    eeio_catalog = load_eeio_table()
+    first_factor_id = eeio_catalog[0].factor_id
+
+    class _PipelineStubDecisionClient:
+        model_id = "qwen/qwen3.7-flash:floor"
+
+        def complete_json(
+            self, *, system_prompt: str, user_prompt: str, max_tokens: int = 256
+        ) -> dict:
+            _ = max_tokens
+            if "USEEIO factor_id" in system_prompt:
+                return {"factor_id": first_factor_id, "confidence": 0.94, "rationale": "Matched catalog"}
+            if "pre-screener" in system_prompt:
+                return {
+                    "verdict": "NON_PCF_NO_CO2E",
+                    "confidence": 0.98,
+                    "rationale": "ECMA-370 Annex B2 attributes only, no CO2e data.",
+                }
+            if "unit-routing classifier" in system_prompt:
+                return {
+                    "action": "unpack_package",
+                    "canonical_unit": "kg",
+                    "multiplier_raw": "25",
+                    "confidence": 0.97,
+                    "rationale": "25kg sack unpacks to 25 kg",
+                }
+            return {"category": "construction_epd", "confidence": 0.95, "rationale": "EPD"}
+
+    router = DecisionRouter(_PipelineStubDecisionClient())
+    summary = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+        decision_router=router,
+    )
+    # DR-001 calculated via routed 25kg sack: 10 * 25 kg * 0.145 kg_CO2e/kg = 36.250 kg CO2e
+    assert summary["supplier_specific_calculated"] == 1
+    assert summary["hitl_flagged"] == 1
+    assert summary["prescreened_non_pcf"] == 1
+    assert summary["decision_router_calls"] >= 3
+    assert Decimal(summary["total_supplier_kg_co2e"]) == Decimal("36.250")
+
+    exts = {e["ledger_item_id"]: e for e in db.list_run_extractions(summary["run_id"])}
+    assert exts["DR-002"]["triage_state"] == "BLOCKED"
+    assert any("NON_PCF_NO_CO2E" in r for r in exts["DR-002"]["reasons"])
+
+    calcs = db.list_run_calculations(summary["run_id"])
+    sup_calc = next(c for c in calcs if c["method"] == "supplier_specific")
+    assert sup_calc["unit_conversion"]["decision_unit_routing"]["decision_model_id"] == "qwen/qwen3.7-flash:floor"
+    spend_calc_1 = next(
+        c for c in calcs if c["method"] == "spend_based" and c["ledger_item_id"] == "DR-001"
+    )
+    assert spend_calc_1["provenance"]["eeio_factor_id"] == first_factor_id
+    assert spend_calc_1["provenance"]["eeio_routed_by_decision_model"] is True

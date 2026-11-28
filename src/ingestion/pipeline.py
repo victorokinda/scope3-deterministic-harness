@@ -315,7 +315,8 @@ class IngestOutcome:
     error: str | None = None
 
 
-def infer_document_category(filename: str, text_sample: str) -> str:
+def infer_document_category_with_margin(filename: str, text_sample: str) -> tuple[str, int]:
+    """Return (heuristic_category, keyword_margin) so callers know when a fallback router is helpful."""
     combined = f"{filename} {text_sample[:3000]}".casefold()
     it_terms = (
         "pcf",
@@ -357,11 +358,17 @@ def infer_document_category(filename: str, text_sample: str) -> str:
     )
     it_hits = sum(1 for t in it_terms if t in combined)
     epd_hits = sum(1 for t in epd_terms if t in combined)
+    margin = abs(it_hits - epd_hits)
     if it_hits > epd_hits:
-        return "it_equipment_pcf"
+        return "it_equipment_pcf", margin
     if epd_hits > 0:
-        return "construction_epd"
-    return "construction_epd"
+        return "construction_epd", margin
+    return "construction_epd", 0
+
+
+def infer_document_category(filename: str, text_sample: str) -> str:
+    category, _margin = infer_document_category_with_margin(filename, text_sample)
+    return category
 
 
 def chart_findings_to_derived_tables(
