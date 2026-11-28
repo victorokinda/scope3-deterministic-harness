@@ -9,7 +9,7 @@ from typing import Any
 from src.calculator.eeio import load_eeio_table
 from src.config import DEFAULT_DECISION_MODEL_ID, resolve_model_for_role
 from src.ingestion.parsers import LayoutBlock, ParsedDocument, ParsedPage
-from src.routing.decision_router import DecisionRouter
+from src.routing.decision_router import DecisionRouter, analyze_dimensional_gap
 
 
 class _StubDecisionClient:
@@ -185,3 +185,135 @@ def test_category_and_eeio_router_closed_enum_validation() -> None:
     assert ok_eeio.factor_id == target_id
     bad_eeio = router.route_eeio_sector(description="Custom item", catalog=catalog)
     assert bad_eeio.factor_id is None
+
+
+def test_dimensional_gap_analyzer_and_missing_bridge_guardrails() -> None:
+    gap_av = analyze_dimensional_gap("ft^2", "kg_CO2e/m^3")
+    assert gap_av is not None
+    assert gap_av.missing_property_canonical == "thickness"
+    assert gap_av.bridge_numerator_unit == "m^3"
+    assert gap_av.bridge_denominator_unit == "m^2"
+
+    gap_am = analyze_dimensional_gap("m^2", "kg_CO2e/kg")
+    assert gap_am is not None and gap_am.missing_property_canonical == "areal_mass"
+
+    gap_vm = analyze_dimensional_gap("m^3", "kg_CO2e/kg")
+    assert gap_vm is not None and gap_vm.missing_property_canonical == "density"
+
+    assert analyze_dimensional_gap("ft^2", "kg_CO2e/m^2") is None
+    assert analyze_dimensional_gap("kWh", "kg_CO2e/kg") is None
+
+    def _make_doc(pages_text: list[str]) -> ParsedDocument:
+        pages = tuple(
+            ParsedPage(idx, "612", "792", 0, (LayoutBlock(f"b{idx}", "text", txt, idx),))
+            for idx, txt in enumerate(pages_text, start=1)
+        )
+        return ParsedDocument(
+            document_id="doc-board",
+            document_sha256="b" * 64,
+            parser_name="pymupdf",
+            parser_version="1.0",
+            configuration={},
+            pages=pages,
+        )
+
+    doc_single = _make_doc(["Particleboard EPD", "Nominal board thickness: 18 mm. Density: 660 kg/m3."])
+    doc_range = _make_doc(["Particleboard EPD", "Available board thickness: EcoMaxx 10 - 38 mm."])
+
+    client = _StubDecisionClient(
+        [
+            # 1. Valid single grounded thickness from document
+            {
+                "status": "single_grounded_value",
+                "source": "document",
+                "value_raw": "18",
+                "unit_raw": "mm",
+                "page_number": 2,
+                "evidence_excerpt": "Nominal board thickness: 18 mm",
+                "confidence": 0.97,
+                "rationale": "Single fixed thickness reported on p. 2",
+            },
+            # 2. Valid range_or_multiple diagnostic (SYN-0015 style)
+            {
+                "status": "range_or_multiple",
+                "source": "document",
+                "range_or_options_raw": "EcoMaxx 10 - 38 mm",
+                "page_number": 2,
+                "evidence_excerpt": "Available board thickness: EcoMaxx 10 - 38 mm.",
+                "confidence": 0.98,
+                "rationale": "EPD spans 10 to 38 mm range",
+            },
+            # 3. Guardrail catches model picking endpoint '10' out of range '10 - 38 mm'
+            {
+                "status": "single_grounded_value",
+                "source": "document",
+                "value_raw": "10",
+                "unit_raw": "mm",
+                "page_number": 2,
+                "evidence_excerpt": "Available board thickness: EcoMaxx 10 - 38 mm.",
+                "confidence": 0.95,
+                "rationale": "Picked minimum endpoint",
+            },
+            # 4. Guardrail rejects hallucinated value '22' not in document or ledger
+            {
+                "status": "single_grounded_value",
+                "source": "document",
+                "value_raw": "22",
+                "unit_raw": "mm",
+                "page_number": 2,
+                "evidence_excerpt": "Nominal thickness: 22 mm",
+                "confidence": 0.99,
+                "rationale": "Hallucinated thickness",
+            },
+        ]
+    )
+    router = DecisionRouter(client)
+
+    ok_out = router.find_missing_bridge_property(
+        gap=gap_av,
+        ledger_description="Raw particleboard",
+        ledger_unit="4x8 ft sheet",
+        parsed_doc=doc_single,
+        document_id="doc-board",
+        document_sha256="b" * 64,
+        product_variant_id="var-1",
+    )
+    assert ok_out.accepted and ok_out.conversion_property is not None
+    assert ok_out.conversion_property.value == Decimal("18")
+    assert ok_out.conversion_property.unit_raw == "mm"
+    assert ok_out.routing_meta["page_number"] == 2
+
+    range_out = router.find_missing_bridge_property(
+        gap=gap_av,
+        ledger_description="Raw particleboard",
+        ledger_unit="4x8 ft sheet",
+        parsed_doc=doc_range,
+        document_id="doc-board",
+        document_sha256="b" * 64,
+        product_variant_id="var-1",
+    )
+    assert not range_out.accepted and range_out.status == "range_or_multiple"
+    assert "EcoMaxx 10 - 38 mm" in range_out.diagnostic
+    assert "(p. 2)" in range_out.diagnostic
+
+    endpoint_blocked = router.find_missing_bridge_property(
+        gap=gap_av,
+        ledger_description="Raw particleboard",
+        ledger_unit="4x8 ft sheet",
+        parsed_doc=doc_range,
+        document_id="doc-board",
+        document_sha256="b" * 64,
+        product_variant_id="var-1",
+    )
+    assert not endpoint_blocked.accepted and endpoint_blocked.status == "range_or_multiple"
+
+    hallucinated = router.find_missing_bridge_property(
+        gap=gap_av,
+        ledger_description="Raw particleboard",
+        ledger_unit="4x8 ft sheet",
+        parsed_doc=doc_range,
+        document_id="doc-board",
+        document_sha256="b" * 64,
+        product_variant_id="var-1",
+    )
+    assert not hallucinated.accepted and hallucinated.status == "not_found"

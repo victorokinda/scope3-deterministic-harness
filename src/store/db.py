@@ -713,11 +713,20 @@ class HarnessDB:
                 SELECT e.*, j.passed, j.triage_state, j.theta,
                        j.provenance_complete, j.reasons_json
                 FROM extractions e
-                LEFT JOIN judgements j ON j.extraction_id = e.extraction_id
+                LEFT JOIN (
+                    SELECT j1.*
+                    FROM judgements j1
+                    INNER JOIN (
+                        SELECT extraction_id, MAX(rowid) AS max_rowid
+                        FROM judgements
+                        WHERE run_id = ?
+                        GROUP BY extraction_id
+                    ) latest ON latest.extraction_id = j1.extraction_id AND latest.max_rowid = j1.rowid
+                ) j ON j.extraction_id = e.extraction_id
                 WHERE e.run_id = ?
                 ORDER BY e.created_at ASC
                 """,
-                (run_id,),
+                (run_id, run_id),
             ).fetchall()
         out = []
         for r in rows:

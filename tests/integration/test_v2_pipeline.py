@@ -1133,3 +1133,115 @@ def test_v3_decision_router_end_to_end_unit_eeio_and_prescreen(tmp_path: Path) -
     )
     assert spend_calc_1["provenance"]["eeio_factor_id"] == first_factor_id
     assert spend_calc_1["provenance"]["eeio_routed_by_decision_model"] is True
+
+
+def test_v3_thickness_bridge_3d_sheets_and_dimensional_gap_loop(tmp_path: Path) -> None:
+    import pymupdf
+    from src.pipeline.v2_runner import _parse_packaged_purchase_unit
+    from src.routing.decision_router import DecisionRouter
+
+    # 1. Deterministic 3D sheet unpacking ('19mm 4x8 ft sheet', '3/4 in 4x8 ft sheet', '1220 x 2440 x 18 mm board')
+    q1, u1, _ = _parse_packaged_purchase_unit(Decimal("10"), "19mm 4x8 ft sheet")
+    assert u1 == "m^3"
+    expected_q1 = Decimal("10") * Decimal("0.019") * (Decimal("4") * Decimal("0.3048")) * (Decimal("8") * Decimal("0.3048"))
+    assert abs(q1 - expected_q1) < Decimal("1e-12")
+
+    q2, u2, _ = _parse_packaged_purchase_unit(Decimal("1"), "3/4 in 4x8 ft sheet")
+    assert u2 == "m^3"
+    expected_q2 = (Decimal("0.75") * Decimal("0.0254")) * (Decimal("4") * Decimal("0.3048")) * (Decimal("8") * Decimal("0.3048"))
+    assert abs(q2 - expected_q2) < Decimal("1e-12")
+
+    q3, u3, _ = _parse_packaged_purchase_unit(Decimal("2"), "1220 x 2440 x 18 mm board")
+    assert u3 == "m^3"
+    assert abs(q3 - (Decimal("2") * Decimal("1.22") * Decimal("2.44") * Decimal("0.018"))) < Decimal("1e-12")
+
+    # 2. End-to-end pipeline: fixed-thickness EPD auto-resolves; thickness-range EPD fails closed with cited range
+    db = HarnessDB(tmp_path / "thickness_loop.db")
+
+    fixed_pdf = tmp_path / "fixed_board_epd.pdf"
+    d1 = pymupdf.open()
+    p1 = d1.new_page()
+    p1.insert_text(
+        (72, 72),
+        "ENVIRONMENTAL PRODUCT DECLARATION\nDeclared Unit: 1 m3 board\n"
+        "Nominal board thickness: 18 mm\nA1-A3 GWP-total: 200.0 kg CO2e/m3\n",
+    )
+    d1.save(fixed_pdf)
+    d1.close()
+    ing_fixed = ingest_file_to_db(fixed_pdf, db, parser_choice="pymupdf")
+
+    range_pdf = tmp_path / "range_board_epd.pdf"
+    d2 = pymupdf.open()
+    p2 = d2.new_page()
+    p2.insert_text(
+        (72, 72),
+        "ENVIRONMENTAL PRODUCT DECLARATION\nDeclared Unit: 1 m3 particleboard\n"
+        "Product thickness range: EcoMaxx 10 - 38 mm\nA1-A3 GWP-total: 200.0 kg CO2e/m3\n",
+    )
+    d2.save(range_pdf)
+    d2.close()
+    ing_range = ingest_file_to_db(range_pdf, db, parser_choice="pymupdf")
+
+    ledger_csv = tmp_path / "board_ledger.csv"
+    ledger_csv.write_text(
+        "item_id,description,quantity,unit,total_price,currency,linked_document_id\n"
+        f"BD-FIXED,Particleboard panel,100,4x8 ft sheet,4000,USD,{ing_fixed.document_id}\n"
+        f"BD-RANGE,Particleboard raw (Spanplatte roh),100,4x8 ft sheet,4000,USD,{ing_range.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    class _BridgeStubClient:
+        model_id = "qwen/qwen3.7-flash:floor"
+
+        def complete_json(
+            self, *, system_prompt: str, user_prompt: str, max_tokens: int = 256
+        ) -> dict:
+            _ = max_tokens
+            if "missing physical unit bridge" in system_prompt:
+                if "18 mm" in user_prompt:
+                    return {
+                        "status": "single_grounded_value",
+                        "source": "document",
+                        "value_raw": "18",
+                        "unit_raw": "mm",
+                        "page_number": 1,
+                        "evidence_excerpt": "Nominal board thickness: 18 mm",
+                        "confidence": 0.97,
+                        "rationale": "Single fixed thickness",
+                    }
+                return {
+                    "status": "range_or_multiple",
+                    "source": "document",
+                    "range_or_options_raw": "EcoMaxx 10 - 38 mm",
+                    "page_number": 1,
+                    "evidence_excerpt": "Product thickness range: EcoMaxx 10 - 38 mm",
+                    "confidence": 0.98,
+                    "rationale": "EPD reports thickness range",
+                }
+            return {"category": "construction_epd", "confidence": 0.95, "rationale": "EPD"}
+
+    summary = run_v2_pipeline(
+        db,
+        RunConfig(project_id="default", mode="default", model_provider="offline"),
+        decision_router=DecisionRouter(_BridgeStubClient()),
+    )
+    assert summary["supplier_specific_calculated"] == 1
+    assert summary["hitl_flagged"] == 1
+
+    calcs = db.list_run_calculations(summary["run_id"])
+    sup_calc = next(c for c in calcs if c["method"] == "supplier_specific")
+    assert sup_calc["ledger_item_id"] == "BD-FIXED"
+    expected_kg = (
+        Decimal("100") * Decimal("32") * Decimal("0.09290304") * Decimal("0.018") * Decimal("200")
+    )
+    assert abs(Decimal(sup_calc["total_kg_co2e"]) - expected_kg) < Decimal("1e-6")
+    assert sup_calc["unit_conversion"]["decision_bridge_lookup"]["value_raw"] == "18"
+    assert sup_calc["unit_conversion"]["decision_bridge_lookup"]["unit_raw"] == "mm"
+
+    exts = {e["ledger_item_id"]: e for e in db.list_run_extractions(summary["run_id"])}
+    assert exts["BD-RANGE"]["triage_state"] == "BLOCKED"
+    assert any(
+        "MISSING_UNIT_BRIDGE" in r and "EcoMaxx 10 - 38 mm" in r and "(p. 1)" in r
+        for r in exts["BD-RANGE"]["reasons"]
+    )

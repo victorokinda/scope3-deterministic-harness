@@ -14,8 +14,8 @@ from typing import Any
 
 from ..calculator.eeio import calculate_spend_baseline, load_eeio_table, match_eeio_factor
 from ..calculator.engine import calculate_line
-from ..calculator.units import DECIMAL_PRECISION, UnitRegistry, map_unit
-from ..exceptions import CalculatorError
+from ..calculator.units import DECIMAL_PRECISION, UnitRegistry, convert_activity, map_unit
+from ..exceptions import CalculatorError, calculation_error
 from ..extraction.client import StructuredExtractionClient, extract
 from ..extraction.profiles import ExtractionProfile
 from ..extraction.skills import ClimateSkill, load_skill, select_skill
@@ -32,11 +32,16 @@ from ..models.enums import (
     CalculationMethod,
     DocumentCategory,
     EpistemicStatus,
+    ExceptionCode,
     ScopeCategory,
     TriageState,
 )
 from ..models.extraction import EPDExtractionResult
-from ..routing.decision_router import DecisionRouter, OpenAIDecisionClient
+from ..routing.decision_router import (
+    DecisionRouter,
+    OpenAIDecisionClient,
+    analyze_dimensional_gap,
+)
 from ..store.db import HarnessDB
 from ..triage.router import route_case
 from ..verification.judge import judge_extraction
@@ -507,6 +512,23 @@ _NON_RETRYABLE_UNCERTAINTY_PREFIXES = (
     "MANUFACTURING_NOT_REPORTED",
     "NO_A1_A3",
 )
+_DIM_3D_PREFIX_SHEET_RE = re.compile(
+    r"^(\d+(?:\.\d+)?|\d+\s*/\s*\d+)\s*"
+    r"(mm|millimeter|millimeters|millimetre|millimetres|cm|centimeter|centimeters|"
+    r"m|meter|meters|metre|metres|in|inch|inches|ft|foot|feet)\s+"
+    r"(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*"
+    r"(ft|feet|foot|in|inch|inches|m|meter|meters|metre|metres|mm|cm)\s+"
+    r"(?:sheet|sheets|panel|panels|board|boards|tile|tiles|plate|plates|slab|slabs)$",
+    re.IGNORECASE,
+)
+_DIM_3D_TRIPLE_SHEET_RE = re.compile(
+    r"^(\d+(?:\.\d+)?)\s*"
+    r"(mm|cm|m|in|ft)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*"
+    r"(mm|cm|m|in|ft)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*"
+    r"(mm|millimeter|millimeters|cm|m|meter|meters|in|inch|inches|ft|foot|feet)\s+"
+    r"(?:sheet|sheets|panel|panels|board|boards|tile|tiles|plate|plates|slab|slabs)$",
+    re.IGNORECASE,
+)
 _DIM_SHEET_RE = re.compile(
     r"^(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*"
     r"(ft|feet|foot|in|inch|inches|m|meter|meters|mm|cm)\s+"
@@ -531,11 +553,72 @@ _PACKAGED_UNIT_RE = re.compile(
 _DENOM_MULT_RE = re.compile(r"^(\d+(?:[.,]\d+)?)\s*[_\s]+(.+)$")
 
 
+def _parse_numeric_or_fraction(token: str) -> Decimal:
+    cleaned = token.strip()
+    if "/" in cleaned:
+        num_s, den_s = cleaned.split("/", 1)
+        with localcontext() as ctx:
+            ctx.prec = DECIMAL_PRECISION
+            return Decimal(num_s.strip()) / Decimal(den_s.strip())
+    return Decimal(cleaned)
+
+
 def _parse_packaged_purchase_unit(
     qty: Decimal, unit_raw: str
 ) -> tuple[Decimal, str, dict[str, str]]:
-    """Deterministically unpack packaged purchase units (e.g. '50 lb bag', '4x8 ft sheet')."""
+    """Deterministically unpack packaged purchase units (e.g. '50 lb bag', '4x8 ft sheet', '19mm 4x8 ft sheet')."""
     cleaned = " ".join(unit_raw.strip().split())
+    dim3_prefix = _DIM_3D_PREFIX_SHEET_RE.match(cleaned)
+    if dim3_prefix:
+        t_val = _parse_numeric_or_fraction(dim3_prefix.group(1))
+        t_unit = dim3_prefix.group(2)
+        w_val = Decimal(dim3_prefix.group(3))
+        h_val = Decimal(dim3_prefix.group(4))
+        wh_unit = dim3_prefix.group(5)
+        with localcontext() as ctx:
+            ctx.prec = DECIMAL_PRECISION
+            t_m = convert_activity(t_val, t_unit, "linear_meter")
+            w_m = convert_activity(w_val, wh_unit, "linear_meter")
+            h_m = convert_activity(h_val, wh_unit, "linear_meter")
+            vol_m3 = t_m * w_m * h_m
+            eff_qty = qty * vol_m3
+        return (
+            eff_qty,
+            "m^3",
+            {
+                "packaged_unit_raw": unit_raw,
+                "package_multiplier": str(vol_m3),
+                "unpacked_unit": "m^3",
+                "original_quantity": str(qty),
+            },
+        )
+
+    dim3_triple = _DIM_3D_TRIPLE_SHEET_RE.match(cleaned)
+    if dim3_triple:
+        d1 = Decimal(dim3_triple.group(1))
+        u1 = dim3_triple.group(2)
+        d2 = Decimal(dim3_triple.group(3))
+        u2 = dim3_triple.group(4)
+        d3 = Decimal(dim3_triple.group(5))
+        u3 = dim3_triple.group(6)
+        with localcontext() as ctx:
+            ctx.prec = DECIMAL_PRECISION
+            m1 = convert_activity(d1, u1 or u3, "linear_meter")
+            m2 = convert_activity(d2, u2 or u3, "linear_meter")
+            m3 = convert_activity(d3, u3, "linear_meter")
+            vol_m3 = m1 * m2 * m3
+            eff_qty = qty * vol_m3
+        return (
+            eff_qty,
+            "m^3",
+            {
+                "packaged_unit_raw": unit_raw,
+                "package_multiplier": str(vol_m3),
+                "unpacked_unit": "m^3",
+                "original_quantity": str(qty),
+            },
+        )
+
     dim_match = _DIM_SHEET_RE.match(cleaned)
     if dim_match:
         w = Decimal(dim_match.group(1))
@@ -1208,6 +1291,7 @@ def _build_supplier_calculation(
     override_value: Decimal | None = None,
     override_unit: str | None = None,
     decision_router: DecisionRouter | None = None,
+    parsed_doc: ParsedDocument | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Bridge a passed KIE extraction + ledger item into deterministic engine.calculate_line."""
     if not item.get("quantity") or not item.get("unit"):
@@ -1344,7 +1428,55 @@ def _build_supplier_calculation(
         for p in extraction.conversion_properties
     )
     registry = UnitRegistry(conversion_properties=scoped_props)
-    calc_result = calculate_line(activity, registry=registry)
+    decision_bridge_meta: dict[str, Any] = {}
+    try:
+        calc_result = calculate_line(activity, registry=registry)
+    except CalculatorError as calc_exc:
+        if calc_exc.metadata.code not in {
+            ExceptionCode.ERR_UNIT_INCOMPATIBLE,
+            ExceptionCode.ERR_BRIDGE_MISSING,
+        }:
+            raise
+        gap = analyze_dimensional_gap(purchase_unit_mapped.canonical, factor_unit)
+        if gap is None:
+            raise
+        if decision_router is None or parsed_doc is None:
+            raise calculation_error(
+                calc_exc.metadata.code,
+                f"{calc_exc.metadata.message} Need {gap.missing_property_label} to bridge "
+                f"{gap.purchase_unit_canonical} -> {gap.factor_unit_canonical}.",
+                selected.product_variant_id,
+                remediation=calc_exc.metadata.remediation,
+            ) from calc_exc
+        bridge_out = decision_router.find_missing_bridge_property(
+            gap=gap,
+            ledger_description=str(item.get("description") or ""),
+            ledger_unit=str(item.get("unit") or ""),
+            parsed_doc=parsed_doc,
+            document_id=extraction.document_id,
+            document_sha256=extraction.document_sha256,
+            product_variant_id=selected.product_variant_id,
+        )
+        if not bridge_out.accepted or bridge_out.conversion_property is None:
+            raise calculation_error(
+                ExceptionCode.ERR_BRIDGE_MISSING,
+                f"{calc_exc.metadata.message} | {bridge_out.diagnostic}",
+                selected.product_variant_id,
+                remediation="Confirm the missing physical conversion property in HITL.",
+            ) from calc_exc
+        scoped_props = (*scoped_props, bridge_out.conversion_property)
+        activity = activity.model_copy(
+            update={
+                "bridge_property_ids": (
+                    *activity.bridge_property_ids,
+                    bridge_out.conversion_property.property_id,
+                )
+            }
+        )
+        registry = UnitRegistry(conversion_properties=scoped_props)
+        calc_result = calculate_line(activity, registry=registry)
+        decision_bridge_meta = {"decision_bridge_lookup": bridge_out.routing_meta}
+
     unit_conv: dict[str, Any] = {
         "purchase_unit_raw": str(item["unit"]),
         "purchase_unit_canonical": purchase_unit_mapped.canonical,
@@ -1355,6 +1487,7 @@ def _build_supplier_calculation(
         "bridge_properties_available": len(scoped_props),
         **pkg_meta,
         **decision_unit_meta,
+        **decision_bridge_meta,
         **chart_derivation,
     }
     return calc_result, unit_conv
@@ -1430,6 +1563,7 @@ def _extract_and_judge_item(
         client = None
 
     item_desc = str(item.get("description") or "").strip()
+    item_unit = str(item.get("unit") or "").strip()
     if category == "it_equipment_pcf":
         stat_policy_note = (
             "use the headline 95th-percentile PCF value (not the Note-1 mean)"
@@ -1448,12 +1582,15 @@ def _extract_and_judge_item(
             "Do NOT multiply totals by chart percentages yourself — stage-share arithmetic is handled deterministically downstream."
         ]
     else:
+        purchase_unit_clause = f" Ledger purchase unit: {item_unit}." if item_unit else ""
         hint_parts = [
-            f"Target product: {item_desc}. "
+            f"Target product: {item_desc}.{purchase_unit_clause} "
             "Extract the document's reported cradle-to-gate A1-A3 GWP-total and GWP-fossil "
             "(or A1, A2, A3 separately if disaggregated), declared unit with exact quantity, "
             "and cited physical conversion properties (density in kg/m3, areal weight in kg/m2, "
-            "or unit mass in kg/piece) if reported. "
+            "unit mass in kg/piece, linear mass in kg/m, or single fixed board/panel thickness in mm/cm/m/in) "
+            "if reported (if the document only gives a thickness range such as 10-38 mm without a single fixed value, "
+            "do NOT invent or average a single thickness). "
             "If an EN 15804 EPD reports a single declared-unit worst-case or representative result table "
             "for the target product family, extract that declared-unit result without flagging AMBIGUOUS_VARIANT. "
             "Do NOT flag unit-system differences (e.g., metric vs. imperial) or packaging containers "
@@ -1989,8 +2126,11 @@ def run_v2_pipeline(
                     category=resolved_category,
                     chart_findings=doc_row.get("chart_findings") or [],
                     decision_router=active_router,
+                    parsed_doc=parsed_document_from_db(doc_row),
                 )
                 if "decision_unit_routing" in unit_conv:
+                    stats["decision_router_calls"] += 1
+                if "decision_bridge_lookup" in unit_conv:
                     stats["decision_router_calls"] += 1
                 db.save_calculation(
                     run_id=run_id,

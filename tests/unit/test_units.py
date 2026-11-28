@@ -32,8 +32,12 @@ def test_unknown_alias_and_affine_conversion_rejected() -> None:
 
 
 def test_all_supported_identity_dimensions_and_emissions_scaling() -> None:
-    for unit in ("m2", "m3", "piece", "linear_meter", "kWh"):
+    for unit in ("m2", "m3", "piece", "linear_meter", "kWh", "mm", "cm", "in"):
         assert convert_activity(Decimal("2"), unit, unit) == Decimal("2")
+    assert convert_activity(Decimal("19"), "mm", "linear_meter") == Decimal("0.019")
+    assert convert_activity(Decimal("2.5"), "cm", "linear_meter") == Decimal("0.025")
+    assert convert_activity(Decimal("1"), "in", "linear_meter") == Decimal("0.0254")
+    validate_dimensions("mm", "in")
     assert convert_activity(Decimal("1"), "kg_CO2e", "metric_ton_CO2e") == Decimal("0.001")
     assert convert_activity(Decimal("1"), "metric_ton_CO2e", "kg_CO2e") == Decimal("1000")
     assert multiply_decimal(Decimal("2.5"), Decimal("4")) == Decimal("10.0")

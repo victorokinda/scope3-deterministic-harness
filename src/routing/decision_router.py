@@ -16,6 +16,8 @@ from ..config import resolve_model_for_role
 from ..exceptions import CalculatorError
 from ..extraction.client import extract_usage_from_completion
 from ..ingestion.parsers import ParsedDocument
+from ..models.enums import CanonicalUnit, EpistemicStatus
+from ..models.extraction import ConversionProperty
 
 CANONICAL_PURCHASE_UNITS: frozenset[str] = frozenset(
     {
@@ -201,6 +203,310 @@ class EEIORoutingOutcome:
     rationale: str
     called_model: bool
     model_id: str | None = None
+
+
+@dataclass(frozen=True)
+class DimensionalGap:
+    purchase_unit_canonical: str
+    factor_unit_canonical: str
+    purchase_dimension: str
+    factor_dimension: str
+    missing_property_canonical: str
+    missing_property_label: str
+    expected_units: tuple[str, ...]
+    bridge_numerator_unit: CanonicalUnit
+    bridge_denominator_unit: CanonicalUnit
+
+
+@dataclass(frozen=True)
+class MissingBridgeOutcome:
+    accepted: bool
+    status: Literal["single_grounded_value", "range_or_multiple", "not_found"]
+    conversion_property: ConversionProperty | None
+    diagnostic: str
+    confidence: Decimal
+    called_model: bool
+    routing_meta: dict[str, Any]
+
+
+_DIMENSION_BY_CANONICAL: dict[str, str] = {
+    "kg": "mass",
+    "g": "mass",
+    "lb": "mass",
+    "metric_ton": "mass",
+    "m^2": "area",
+    "ft^2": "area",
+    "m^3": "volume",
+    "ft^3": "volume",
+    "yd^3": "volume",
+    "board_foot": "volume",
+    "liter": "volume",
+    "gallon": "volume",
+    "linear_meter": "length",
+    "linear_foot": "length",
+    "mm": "length",
+    "cm": "length",
+    "in": "length",
+    "piece": "count",
+    "kWh": "energy",
+}
+
+_GAP_SNIPPET_PATTERNS: dict[str, re.Pattern[str]] = {
+    "thickness": re.compile(
+        r"(thick|depth|height|gauge|caliper|board\s*size|panel\s*size|"
+        r"\b\d+(?:[.,]\d+)?\s*(?:mm|cm|in|inch|inches)\b)",
+        re.IGNORECASE,
+    ),
+    "areal_mass": re.compile(
+        r"(areal|grammage|surface\s*(?:weight|mass|density)|weight\s*per\s*(?:m2|m²|sq)|"
+        r"mass\s*per\s*(?:m2|m²|unit\s*area)|kg\s*/\s*m\s*(?:2|\^2|²)|g\s*/\s*m\s*(?:2|\^2|²))",
+        re.IGNORECASE,
+    ),
+    "density": re.compile(
+        r"(density|bulk\s*density|specific\s*(?:weight|mass)|mass\s*per\s*(?:m3|m³)|"
+        r"kg\s*/\s*m\s*(?:3|\^3|³))",
+        re.IGNORECASE,
+    ),
+    "unit_mass": re.compile(
+        r"(unit\s*(?:weight|mass)|weight\s*per\s*(?:unit|piece|item|door|panel|block)|"
+        r"mass\s*per\s*(?:unit|piece|item|declared\s*unit)|kg\s*/\s*(?:piece|unit|pcs|ea))",
+        re.IGNORECASE,
+    ),
+    "linear_mass": re.compile(
+        r"(linear\s*(?:weight|mass)|weight\s*per\s*(?:meter|metre|m|foot|ft)|"
+        r"mass\s*per\s*(?:meter|metre|m)|kg\s*/\s*m\b)",
+        re.IGNORECASE,
+    ),
+    "count_per_length": re.compile(
+        r"(piece\s*/\s*m|pieces?\s*per\s*(?:meter|metre|m)|units?\s*per\s*(?:meter|metre|m))",
+        re.IGNORECASE,
+    ),
+}
+
+_BRIDGE_UNIT_NORMALIZATION: dict[str, dict[str, str]] = {
+    "thickness": {
+        "mm": "mm",
+        "millimeter": "mm",
+        "millimeters": "mm",
+        "millimetre": "mm",
+        "millimetres": "mm",
+        "cm": "cm",
+        "centimeter": "cm",
+        "centimeters": "cm",
+        "centimetre": "cm",
+        "centimetres": "cm",
+        "m": "m",
+        "meter": "m",
+        "meters": "m",
+        "metre": "m",
+        "metres": "m",
+        "linear_meter": "m",
+        "in": "in",
+        "inch": "in",
+        "inches": "in",
+        "ft": "ft",
+        "foot": "ft",
+        "feet": "ft",
+        "m3/m2": "m^3/m^2",
+        "m^3/m^2": "m^3/m^2",
+        "m³/m²": "m^3/m^2",
+    },
+    "areal_mass": {
+        "kg/m2": "kg/m^2",
+        "kg/m^2": "kg/m^2",
+        "kg/m²": "kg/m^2",
+    },
+    "density": {
+        "kg/m3": "kg/m^3",
+        "kg/m^3": "kg/m^3",
+        "kg/m³": "kg/m^3",
+    },
+    "unit_mass": {
+        "kg/piece": "kg/piece",
+        "kg/unit": "kg/piece",
+        "kg/pcs": "kg/piece",
+        "kg/ea": "kg/piece",
+        "kg": "kg/piece",
+    },
+    "linear_mass": {
+        "kg/m": "kg/m",
+        "kg/linear_meter": "kg/m",
+        "kg/meter": "kg/m",
+        "kg/metre": "kg/m",
+    },
+    "count_per_length": {
+        "piece/m": "piece/m",
+        "piece/linear_meter": "piece/m",
+    },
+}
+
+
+def analyze_dimensional_gap(purchase_unit: str, factor_unit: str) -> DimensionalGap | None:
+    """Deterministically identify the missing physical conversion property between incompatible units."""
+    factor_denom_raw = factor_unit.split("/", 1)[1].strip() if "/" in factor_unit else factor_unit.strip()
+    try:
+        p_canon = map_unit(purchase_unit).canonical
+        f_canon = map_unit(factor_denom_raw).canonical
+    except CalculatorError:
+        return None
+    p_dim = _DIMENSION_BY_CANONICAL.get(p_canon)
+    f_dim = _DIMENSION_BY_CANONICAL.get(f_canon)
+    if not p_dim or not f_dim or p_dim == f_dim:
+        return None
+    pair = frozenset({p_dim, f_dim})
+    if pair == frozenset({"area", "volume"}):
+        return DimensionalGap(
+            purchase_unit_canonical=p_canon,
+            factor_unit_canonical=f_canon,
+            purchase_dimension=p_dim,
+            factor_dimension=f_dim,
+            missing_property_canonical="thickness",
+            missing_property_label="board/slab thickness",
+            expected_units=("mm", "cm", "m", "in", "ft", "m^3/m^2"),
+            bridge_numerator_unit=CanonicalUnit.M3,
+            bridge_denominator_unit=CanonicalUnit.M2,
+        )
+    if pair == frozenset({"area", "mass"}):
+        return DimensionalGap(
+            purchase_unit_canonical=p_canon,
+            factor_unit_canonical=f_canon,
+            purchase_dimension=p_dim,
+            factor_dimension=f_dim,
+            missing_property_canonical="areal_mass",
+            missing_property_label="areal mass (kg/m^2)",
+            expected_units=("kg/m^2",),
+            bridge_numerator_unit=CanonicalUnit.KG,
+            bridge_denominator_unit=CanonicalUnit.M2,
+        )
+    if pair == frozenset({"volume", "mass"}):
+        return DimensionalGap(
+            purchase_unit_canonical=p_canon,
+            factor_unit_canonical=f_canon,
+            purchase_dimension=p_dim,
+            factor_dimension=f_dim,
+            missing_property_canonical="density",
+            missing_property_label="density (kg/m^3)",
+            expected_units=("kg/m^3",),
+            bridge_numerator_unit=CanonicalUnit.KG,
+            bridge_denominator_unit=CanonicalUnit.M3,
+        )
+    if pair == frozenset({"count", "mass"}):
+        return DimensionalGap(
+            purchase_unit_canonical=p_canon,
+            factor_unit_canonical=f_canon,
+            purchase_dimension=p_dim,
+            factor_dimension=f_dim,
+            missing_property_canonical="unit_mass",
+            missing_property_label="unit mass (kg/piece)",
+            expected_units=("kg/piece",),
+            bridge_numerator_unit=CanonicalUnit.KG,
+            bridge_denominator_unit=CanonicalUnit.PIECE,
+        )
+    if pair == frozenset({"length", "mass"}):
+        return DimensionalGap(
+            purchase_unit_canonical=p_canon,
+            factor_unit_canonical=f_canon,
+            purchase_dimension=p_dim,
+            factor_dimension=f_dim,
+            missing_property_canonical="linear_mass",
+            missing_property_label="linear mass (kg/m)",
+            expected_units=("kg/m",),
+            bridge_numerator_unit=CanonicalUnit.KG,
+            bridge_denominator_unit=CanonicalUnit.LINEAR_METER,
+        )
+    if pair == frozenset({"length", "count"}):
+        return DimensionalGap(
+            purchase_unit_canonical=p_canon,
+            factor_unit_canonical=f_canon,
+            purchase_dimension=p_dim,
+            factor_dimension=f_dim,
+            missing_property_canonical="count_per_length",
+            missing_property_label="count per linear meter (piece/m)",
+            expected_units=("piece/m",),
+            bridge_numerator_unit=CanonicalUnit.PIECE,
+            bridge_denominator_unit=CanonicalUnit.LINEAR_METER,
+        )
+    return None
+
+
+def _norm_ws(text: str) -> str:
+    return " ".join(text.strip().split())
+
+
+def _excerpt_in_text(excerpt: str, source_text: str) -> bool:
+    ex = _norm_ws(excerpt)
+    if len(ex) < 2:
+        return False
+    src = _norm_ws(source_text)
+    return ex in src or ex.casefold() in src.casefold()
+
+
+def _value_in_range_context(value_raw: str, excerpt: str) -> bool:
+    """Detect whether a claimed single value is actually an endpoint of a numeric range."""
+    tok = re.escape(value_raw.strip())
+    if not tok:
+        return False
+    range_sep = r"(?:mm|cm|in|inch|inches|m|kg|g)?\s*(?:-|–|—|~|～|to|bis)\s*"
+    after = re.search(rf"(?<!\d){tok}\s*{range_sep}\d", excerpt, re.IGNORECASE)
+    before = re.search(rf"\d\s*{range_sep}{tok}(?!\d)", excerpt, re.IGNORECASE)
+    return bool(after or before)
+
+
+def _collect_gap_snippets(
+    parsed_doc: ParsedDocument, missing_property: str, *, max_snippets: int = 12
+) -> tuple[list[dict[str, Any]], dict[int, str]]:
+    """Collect compact candidate snippets + full page text index for verbatim grounding checks."""
+    pattern = _GAP_SNIPPET_PATTERNS.get(missing_property)
+    page_texts: dict[int, str] = {}
+    snippets: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for page in parsed_doc.pages:
+        parts: list[str] = []
+        for blk in page.blocks:
+            parts.append(blk.text)
+            if pattern and pattern.search(blk.text):
+                txt = _norm_ws(blk.text)[:300]
+                if txt and txt not in seen and len(snippets) < max_snippets:
+                    seen.add(txt)
+                    snippets.append({"page": page.page_number, "text": txt})
+        for tbl in page.tables:
+            rows: dict[int, list[str]] = {}
+            for cell in tbl.cells:
+                rows.setdefault(cell.row_index, []).append(cell.text)
+            for r_idx in sorted(rows):
+                row_txt = " | ".join(rows[r_idx])
+                parts.append(row_txt)
+                if pattern and pattern.search(row_txt):
+                    txt = _norm_ws(row_txt)[:300]
+                    if txt and txt not in seen and len(snippets) < max_snippets:
+                        seen.add(txt)
+                        snippets.append({"page": page.page_number, "text": txt})
+        page_texts[page.page_number] = "\n".join(parts)
+
+    for dtbl in parsed_doc.derived_tables:
+        rows_d: dict[int, list[str]] = {}
+        for cell in dtbl.cells:
+            rows_d.setdefault(cell.row_index, []).append(cell.text)
+        pno = dtbl.page_number
+        extra_parts: list[str] = []
+        for r_idx in sorted(rows_d):
+            row_txt = " | ".join(rows_d[r_idx])
+            extra_parts.append(row_txt)
+            if pattern and pattern.search(row_txt):
+                txt = _norm_ws(row_txt)[:300]
+                if txt and txt not in seen and len(snippets) < max_snippets:
+                    seen.add(txt)
+                    snippets.append({"page": pno, "text": txt})
+        if extra_parts:
+            page_texts[pno] = (page_texts.get(pno, "") + "\n" + "\n".join(extra_parts)).strip()
+
+    if not snippets:
+        for page in parsed_doc.pages[:3]:
+            fallback = _norm_ws(page_texts.get(page.page_number, ""))[:400]
+            if fallback:
+                snippets.append({"page": page.page_number, "text": fallback})
+    return snippets, page_texts
 
 
 def _parse_confidence(raw: Any) -> Decimal:
@@ -665,4 +971,231 @@ class DecisionRouter:
             rationale=rationale or "No high-confidence USEEIO match; keeping deterministic fallback.",
             called_model=True,
             model_id=self.client.model_id,
+        )
+
+    def find_missing_bridge_property(
+        self,
+        *,
+        gap: DimensionalGap,
+        ledger_description: str,
+        ledger_unit: str,
+        parsed_doc: ParsedDocument,
+        document_id: str,
+        document_sha256: str,
+        product_variant_id: str,
+        min_confidence: Decimal = Decimal("0.90"),
+    ) -> MissingBridgeOutcome:
+        """Targeted post-judge lookup for a single missing physical conversion property (strict fail-closed)."""
+        _ = document_sha256
+        snippets, page_texts = _collect_gap_snippets(parsed_doc, gap.missing_property_canonical)
+        ledger_text = f"{ledger_description} {ledger_unit}".strip()
+        allowed_unit_map = _BRIDGE_UNIT_NORMALIZATION.get(gap.missing_property_canonical, {})
+
+        system_prompt = (
+            "You are a strict Scope 3 audit inspector resolving a missing physical unit bridge. "
+            "You NEVER perform arithmetic, NEVER guess or average a range, and NEVER assume a standard "
+            "thickness/density when multiple values or a range are reported. "
+            "Respond ONLY with a JSON object:\n"
+            "{\n"
+            '  "status": "single_grounded_value" | "range_or_multiple" | "not_found",\n'
+            '  "source": "ledger" | "document" | "none",\n'
+            '  "value_raw": verbatim numeric substring ONLY for single_grounded_value else null,\n'
+            '  "unit_raw": verbatim unit ONLY for single_grounded_value else null,\n'
+            '  "range_or_options_raw": verbatim range/options substring for range_or_multiple (e.g. "10 - 38 mm") else null,\n'
+            '  "page_number": integer page number if source=="document" else null,\n'
+            '  "evidence_excerpt": exact verbatim substring copied from ledger or document,\n'
+            '  "confidence": number between 0.0 and 1.0,\n'
+            '  "rationale": concise explanation\n'
+            "}\n"
+            "Strict Audit Rules:\n"
+            "1. First check the ledger description/unit: if the ledger explicitly specifies a single unambiguous value for the missing property, use source='ledger' and status='single_grounded_value'.\n"
+            "2. Otherwise check the document snippets: ONLY return status='single_grounded_value' if the product has ONE fixed, unambiguous value for the missing property.\n"
+            "3. If the document reports a RANGE (e.g., '10 - 38 mm', '2.8mm~24mm') or MULTIPLE thickness/weight variants and the ledger does NOT specify which one was purchased, you MUST return status='range_or_multiple' with the verbatim range text and page_number.\n"
+            "4. Never pick an average, nominal, or single endpoint out of a range."
+        )
+        user_prompt = json.dumps(
+            {
+                "purchase_unit": gap.purchase_unit_canonical,
+                "factor_unit": gap.factor_unit_canonical,
+                "missing_property": gap.missing_property_canonical,
+                "missing_property_label": gap.missing_property_label,
+                "allowed_units": list(gap.expected_units),
+                "ledger_description": ledger_description[:280],
+                "ledger_unit": ledger_unit[:120],
+                "document_snippets": snippets,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            resp = self.client.complete_json(
+                system_prompt=system_prompt, user_prompt=user_prompt, max_tokens=260
+            )
+        except Exception as exc:
+            diag = (
+                f"Need {gap.missing_property_label} to convert {gap.purchase_unit_canonical} -> "
+                f"{gap.factor_unit_canonical}; targeted lookup failed ({exc})."
+            )
+            return MissingBridgeOutcome(
+                accepted=False,
+                status="not_found",
+                conversion_property=None,
+                diagnostic=diag,
+                confidence=Decimal("0"),
+                called_model=True,
+                routing_meta={
+                    "decision_model_id": self.client.model_id,
+                    "missing_property": gap.missing_property_canonical,
+                    "error": str(exc),
+                },
+            )
+
+        status_raw = str(resp.get("status") or "not_found").strip()
+        source_raw = str(resp.get("source") or "none").strip().casefold()
+        value_raw = str(resp.get("value_raw") or "").strip()
+        unit_raw = str(resp.get("unit_raw") or "").strip()
+        range_raw = str(resp.get("range_or_options_raw") or "").strip()
+        excerpt = str(resp.get("evidence_excerpt") or "").strip()
+        rationale = str(resp.get("rationale") or "").strip()
+        confidence = _parse_confidence(resp.get("confidence"))
+        reported_page = resp.get("page_number")
+        page_num: int | None = (
+            int(reported_page) if isinstance(reported_page, int) and reported_page >= 1 else None
+        )
+
+        def _locate_in_doc(needle: str, preferred_page: int | None) -> int | None:
+            if not needle:
+                return None
+            if preferred_page is not None and _excerpt_in_text(
+                needle, page_texts.get(preferred_page, "")
+            ):
+                return preferred_page
+            for pno, ptxt in sorted(page_texts.items()):
+                if _excerpt_in_text(needle, ptxt):
+                    return pno
+            return None
+
+        def _make_range_outcome(range_label: str, found_page: int | None, note: str) -> MissingBridgeOutcome:
+            page_clause = f" (p. {found_page})" if found_page is not None else ""
+            quoted = f" '{range_label}'" if range_label else ""
+            diag = (
+                f"Need {gap.missing_property_label} to convert {gap.purchase_unit_canonical} -> "
+                f"{gap.factor_unit_canonical}; document reports range/multiple options{quoted}{page_clause} "
+                f"without a single {gap.missing_property_canonical} in the ledger — confirm purchased value in HITL."
+            )
+            return MissingBridgeOutcome(
+                accepted=False,
+                status="range_or_multiple",
+                conversion_property=None,
+                diagnostic=diag,
+                confidence=confidence,
+                called_model=True,
+                routing_meta={
+                    "decision_model_id": self.client.model_id,
+                    "missing_property": gap.missing_property_canonical,
+                    "status": "range_or_multiple",
+                    "range_or_options_raw": range_label or None,
+                    "evidence_excerpt": excerpt or None,
+                    "page_number": found_page,
+                    "confidence": str(confidence),
+                    "rationale": note,
+                },
+            )
+
+        if status_raw == "range_or_multiple":
+            needle = range_raw or excerpt
+            found_page = _locate_in_doc(needle, page_num)
+            if found_page is None and excerpt:
+                found_page = _locate_in_doc(excerpt, page_num)
+            grounded_label = needle if (found_page is not None or _excerpt_in_text(needle, ledger_text)) else ""
+            return _make_range_outcome(grounded_label, found_page, rationale)
+
+        if status_raw == "single_grounded_value" and confidence >= min_confidence:
+            norm_unit_key = "".join(unit_raw.strip().casefold().split())
+            mapped_unit = allowed_unit_map.get(norm_unit_key)
+            val_dec = _parse_positive_decimal(value_raw)
+            if mapped_unit is not None and val_dec is not None and excerpt:
+                grounded_source: str | None = None
+                grounded_page: int | None = None
+                if source_raw == "ledger" and _excerpt_in_text(excerpt, ledger_text):
+                    grounded_source = "ledger"
+                elif source_raw == "document":
+                    grounded_page = _locate_in_doc(excerpt, page_num)
+                    if grounded_page is not None:
+                        grounded_source = "document"
+                elif _excerpt_in_text(excerpt, ledger_text):
+                    grounded_source = "ledger"
+                else:
+                    grounded_page = _locate_in_doc(excerpt, page_num)
+                    if grounded_page is not None:
+                        grounded_source = "document"
+
+                if grounded_source is not None and _token_appears_verbatim(value_raw, excerpt):
+                    if grounded_source == "document" and _value_in_range_context(value_raw, excerpt):
+                        return _make_range_outcome(
+                            excerpt[:100],
+                            grounded_page,
+                            "Guardrail blocked auto-selection of range endpoint from document.",
+                        )
+                    prop = ConversionProperty(
+                        property_id="prop-decision-bridge",
+                        property_name_raw=gap.missing_property_canonical,
+                        property_name_canonical=gap.missing_property_canonical,
+                        value_raw=value_raw,
+                        value=val_dec,
+                        unit_raw=mapped_unit,
+                        numerator_unit=gap.bridge_numerator_unit,
+                        denominator_unit=gap.bridge_denominator_unit,
+                        product_scope=document_id,
+                        variant_scope=product_variant_id,
+                        citation_ids=("cit-decision-bridge",),
+                        mapping_status="mapped",
+                        epistemic_status=EpistemicStatus.INFERRED_MAPPING,
+                    )
+                    page_clause = f" (p. {grounded_page})" if grounded_page is not None else ""
+                    diag = (
+                        f"Resolved {gap.missing_property_canonical}={value_raw} {mapped_unit} "
+                        f"from {grounded_source}{page_clause}."
+                    )
+                    return MissingBridgeOutcome(
+                        accepted=True,
+                        status="single_grounded_value",
+                        conversion_property=prop,
+                        diagnostic=diag,
+                        confidence=confidence,
+                        called_model=True,
+                        routing_meta={
+                            "routed_by_decision_model": True,
+                            "decision_model_id": self.client.model_id,
+                            "missing_property": gap.missing_property_canonical,
+                            "status": "single_grounded_value",
+                            "source": grounded_source,
+                            "value_raw": value_raw,
+                            "unit_raw": mapped_unit,
+                            "page_number": grounded_page,
+                            "evidence_excerpt": excerpt[:240],
+                            "confidence": str(confidence),
+                            "rationale": rationale,
+                        },
+                    )
+
+        diag_not_found = (
+            f"Need {gap.missing_property_label} to convert {gap.purchase_unit_canonical} -> "
+            f"{gap.factor_unit_canonical}; no single grounded {gap.missing_property_canonical} "
+            f"found in ledger or document."
+        )
+        return MissingBridgeOutcome(
+            accepted=False,
+            status="not_found",
+            conversion_property=None,
+            diagnostic=diag_not_found,
+            confidence=confidence,
+            called_model=True,
+            routing_meta={
+                "decision_model_id": self.client.model_id,
+                "missing_property": gap.missing_property_canonical,
+                "status": "not_found",
+                "proposed_status": status_raw,
+                "confidence": str(confidence),
+                "rationale": rationale or "No single verbatim bridge value verified.",
+            },
         )

@@ -100,7 +100,22 @@ ALIASES: dict[str, str] = {
     "linear meters": "linear_meter",
     "meter": "linear_meter",
     "meters": "linear_meter",
+    "metre": "linear_meter",
+    "metres": "linear_meter",
     "m": "linear_meter",
+    "mm": "mm",
+    "millimeter": "mm",
+    "millimeters": "mm",
+    "millimetre": "mm",
+    "millimetres": "mm",
+    "cm": "cm",
+    "centimeter": "cm",
+    "centimeters": "cm",
+    "centimetre": "cm",
+    "centimetres": "cm",
+    "in": "in",
+    "inch": "in",
+    "inches": "in",
     "ft": "linear_foot",
     "foot": "linear_foot",
     "feet": "linear_foot",
@@ -169,6 +184,9 @@ def _pint_registry() -> Any:
         "piece = [count]",
         "linear_meter = meter",
         "linear_foot = 0.3048 * meter",
+        "mm = 0.001 * meter = millimeter",
+        "cm = 0.01 * meter = centimeter",
+        "inch = 0.0254 * meter",
         "kWh = [energy]",
         "g_CO2e = 0.001 * kg_CO2e",
         "kg_CO2e = kg",
@@ -215,7 +233,13 @@ def convert_activity(value: Decimal, source: str, target: str) -> Decimal:
             "liter": Decimal("0.001"),
             "gallon": Decimal("0.003785411784"),
         },
-        {"linear_meter": Decimal(1), "linear_foot": Decimal("0.3048")},
+        {
+            "linear_meter": Decimal(1),
+            "linear_foot": Decimal("0.3048"),
+            "mm": Decimal("0.001"),
+            "cm": Decimal("0.01"),
+            "in": Decimal("0.0254"),
+        },
         {
             "g_CO2e": Decimal("0.001"),
             "kg_CO2e": Decimal(1),
@@ -236,7 +260,14 @@ def convert_activity(value: Decimal, source: str, target: str) -> Decimal:
 
 def validate_dimensions(source: str, target: str) -> None:
     registry = _pint_registry()
-    pint_map = {"m^2": "m2", "m^3": "m3", "ft^2": "ft2", "ft^3": "ft3", "yd^3": "yd3"}
+    pint_map = {
+        "m^2": "m2",
+        "m^3": "m3",
+        "ft^2": "ft2",
+        "ft^3": "ft3",
+        "yd^3": "yd3",
+        "in": "inch",
+    }
     source_unit = map_unit(source).canonical
     target_unit = map_unit(target).canonical
     source_pint = pint_map.get(source_unit, source_unit)
