@@ -253,11 +253,33 @@ def capstone_cmd(
     offline: Annotated[
         bool, typer.Option("--offline", help="Force offline mock tiers instead of .env tiers.")
     ] = False,
+    enable_chart_vlm: Annotated[
+        bool,
+        typer.Option(
+            "--chart-vlm/--no-chart-vlm",
+            help="Enable multimodal VLM chart extraction for IT PCFs & raster tables.",
+        ),
+    ] = True,
+    enable_decision_router: Annotated[
+        bool,
+        typer.Option(
+            "--decision-router/--no-decision-router",
+            help="Enable audited cheap DecisionRouter fallbacks.",
+        ),
+    ] = True,
 ) -> None:
     """Run Capstone multi-tier benchmark using .env FRONTIER/MIDTIER/BUDGETTIER_MODEL_IDs."""
     db = HarnessDB(db_path)
     tiers = resolve_capstone_tiers(offline=offline)
-    result = run_capstone_benchmark(db, tiers=tiers, output_dir=output_dir, project_id=project_id)
+    result = run_capstone_benchmark(
+        db,
+        tiers=tiers,
+        output_dir=output_dir,
+        project_id=project_id,
+        enable_chart_vlm=enable_chart_vlm,
+        enable_decision_router=enable_decision_router,
+        on_event=lambda msg, pct, _stg: typer.echo(f"[{pct*100:5.1f}%] {msg}"),
+    )
     typer.echo(json.dumps(result["artifacts"], indent=2))
 
 

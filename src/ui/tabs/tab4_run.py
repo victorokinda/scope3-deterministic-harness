@@ -219,7 +219,19 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                     st.session_state.get("capstone_output_dir", "data/capstone_exports")
                 ).expanduser()
                 cap_res = run_capstone_benchmark(
-                    db, tiers=tiers, output_dir=out_dir, project_id=project_id
+                    db,
+                    tiers=tiers,
+                    output_dir=out_dir,
+                    project_id=project_id,
+                    hitl_threshold=Decimal(str(st.session_state["hitl_threshold"])),
+                    reporting_year=int(st.session_state["reporting_year"]),
+                    enable_chart_vlm=bool(st.session_state.get("enable_chart_vlm", True)),
+                    vision_model_id=st.session_state.get("vision_model_id") or None,
+                    enable_decision_router=bool(
+                        st.session_state.get("enable_decision_router", True)
+                    ),
+                    decision_model_id=st.session_state.get("decision_model_id") or None,
+                    on_event=on_event,
                 )
                 last_run_id = cap_res["tiers"][-1]["pipeline"]["run_id"]
                 st.session_state["last_run_id"] = last_run_id

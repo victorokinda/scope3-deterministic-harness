@@ -164,14 +164,22 @@ def run_capstone_benchmark(
     tiers: list[dict[str, Any]],
     output_dir: Path,
     project_id: str = "default",
+    hitl_threshold: Decimal = Decimal("0.90"),
+    reporting_year: int = 2022,
+    enable_chart_vlm: bool = True,
+    vision_model_id: str | None = None,
+    enable_decision_router: bool = True,
+    decision_model_id: str | None = None,
+    on_event: Any = None,
 ) -> dict[str, Any]:
     """Run corpus across model tiers, disaggregate by corpus type, and emit Capstone report artifacts."""
     output_dir.mkdir(parents=True, exist_ok=True)
     gt_rows = db.list_ground_truth()
     docs_by_id = {d["document_id"]: d for d in db.list_documents()}
     tier_results: list[dict[str, Any]] = []
+    n_tiers = max(len(tiers), 1)
 
-    for tier in tiers:
+    for t_idx, tier in enumerate(tiers):
         tier_name = tier["tier"]
         provider = tier.get("provider")
         model_id = tier.get("model_id")
@@ -179,6 +187,18 @@ def run_capstone_benchmark(
         endpoint = tier.get("endpoint")
         api_key_env = tier.get("api_key_env")
         env_file = tier.get("env_file", ".env")
+
+        def _tier_event(
+            msg: str,
+            pct: float,
+            stage: str,
+            *,
+            _idx: int = t_idx,
+            _tname: str = tier_name,
+        ) -> None:
+            if callable(on_event):
+                overall = (_idx + min(max(pct, 0.0), 1.0)) / n_tiers
+                on_event(f"[{_tname}] {msg}", overall, stage)
 
         pipeline_summary = run_v2_pipeline(
             db,
@@ -192,7 +212,14 @@ def run_capstone_benchmark(
                 endpoint=endpoint,
                 api_key_env=api_key_env,
                 env_file=env_file,
+                hitl_threshold=hitl_threshold,
+                reporting_year=reporting_year,
+                enable_chart_vlm=enable_chart_vlm,
+                vision_model_id=vision_model_id,
+                enable_decision_router=enable_decision_router,
+                decision_model_id=decision_model_id,
             ),
+            on_event=_tier_event if callable(on_event) else None,
         )
 
         # Disaggregate by corpus type against ground truth if available
