@@ -281,6 +281,16 @@ def _render_hitl_queue(db: HarnessDB, project_id: str) -> None:
                     st.info("Abstention recorded in HITL audit log.")
 
 
+def _step_gt_document(doc_ids: list[str], delta: int) -> None:
+    """Move the ground-truth document selector backward or forward within bounds."""
+    if not doc_ids:
+        return
+    cur = st.session_state.get("gt_doc_select")
+    cur_idx = doc_ids.index(cur) if cur in doc_ids else 0
+    next_idx = max(0, min(len(doc_ids) - 1, cur_idx + delta))
+    st.session_state["gt_doc_select"] = doc_ids[next_idx]
+
+
 def _render_ground_truthing(db: HarnessDB) -> None:
     docs = db.list_documents(include_parsed=False)
     if not docs:
@@ -299,13 +309,43 @@ def _render_ground_truthing(db: HarnessDB) -> None:
         for d in docs
     }
 
-    c_sel, c_mode = st.columns([3, 2], vertical_alignment="bottom")
+    if st.session_state.get("gt_doc_select") not in doc_ids:
+        st.session_state["gt_doc_select"] = doc_ids[0]
+    current_idx = doc_ids.index(st.session_state["gt_doc_select"])
+    annotated_count = sum(1 for did in doc_ids if did in existing_gt)
+
+    c_prev, c_sel, c_next, c_mode = st.columns(
+        [0.75, 3.25, 0.75, 2.25], vertical_alignment="bottom", gap="small"
+    )
+    with c_prev:
+        st.button(
+            "Prev",
+            icon=":material/arrow_back:",
+            width="stretch",
+            disabled=current_idx <= 0,
+            help="Go to previous document",
+            key="gt_prev_btn",
+            on_click=_step_gt_document,
+            args=(doc_ids, -1),
+        )
     with c_sel:
         chosen_id = st.selectbox(
-            "Document to annotate / validate",
+            f"Document to annotate / validate ({current_idx + 1} of {len(doc_ids)} — {annotated_count}/{len(doc_ids)} annotated)",
             options=doc_ids,
             format_func=lambda x: doc_labels[x],
             key="gt_doc_select",
+        )
+    with c_next:
+        st.button(
+            "Next",
+            icon=":material/arrow_forward:",
+            icon_position="right",
+            width="stretch",
+            disabled=current_idx >= len(doc_ids) - 1,
+            help="Go to next document",
+            key="gt_next_btn",
+            on_click=_step_gt_document,
+            args=(doc_ids, 1),
         )
     with c_mode:
         preview_layout = st.segmented_control(
@@ -411,6 +451,27 @@ def _render_ground_truthing(db: HarnessDB) -> None:
                 st.success(
                     "Ground-truth annotation saved to SQLite.", icon=":material/check_circle:"
                 )
+
+        with st.container(horizontal=True, horizontal_alignment="distribute"):
+            st.button(
+                "Previous",
+                icon=":material/arrow_back:",
+                disabled=current_idx <= 0,
+                help="Go to previous document",
+                key="gt_prev_btn_bottom",
+                on_click=_step_gt_document,
+                args=(doc_ids, -1),
+            )
+            st.button(
+                "Next",
+                icon=":material/arrow_forward:",
+                icon_position="right",
+                disabled=current_idx >= len(doc_ids) - 1,
+                help="Go to next document",
+                key="gt_next_btn_bottom",
+                on_click=_step_gt_document,
+                args=(doc_ids, 1),
+            )
 
 
 def render(db: HarnessDB, cfg: dict[str, Any]) -> None:

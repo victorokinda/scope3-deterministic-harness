@@ -35,6 +35,59 @@ def test_ground_truth_tab_renders_pdf_preview_and_parsed_text(tmp_path: Path) ->
     assert "Parsed source text & tables" in markdowns
 
 
+def test_ground_truth_prev_next_navigation_cycles_documents(tmp_path: Path) -> None:
+    import pymupdf
+
+    db_path = tmp_path / "gt_nav_test.db"
+    db = HarnessDB(db_path)
+    for idx in (1, 2, 3):
+        pdf_path = tmp_path / f"doc_{idx}.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 72), f"EPD Document {idx}\nDeclared unit: 1 kg\nGWP-total: {idx * 10} kg CO2e")
+        doc.save(pdf_path)
+        doc.close()
+        ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+
+    doc_ids = [d["document_id"] for d in db.list_documents(include_parsed=False)]
+    assert len(doc_ids) == 3
+
+    app_path = Path("src/ui/app.py").resolve()
+    at = AppTest.from_file(str(app_path), default_timeout=15)
+    at.session_state["db_path"] = str(db_path)
+    at.session_state["tab5_view_switch"] = "ground_truth"
+    at.run()
+    assert not at.exception
+    assert at.session_state["gt_doc_select"] == doc_ids[0]
+    assert at.button(key="gt_prev_btn").disabled is True
+    assert at.button(key="gt_next_btn").disabled is False
+
+    # Step forward via top Next button
+    at.button(key="gt_next_btn").click().run()
+    assert not at.exception
+    assert at.session_state["gt_doc_select"] == doc_ids[1]
+    assert at.button(key="gt_prev_btn").disabled is False
+    assert at.button(key="gt_next_btn").disabled is False
+
+    # Step forward to last document via bottom Next button
+    at.button(key="gt_next_btn_bottom").click().run()
+    assert not at.exception
+    assert at.session_state["gt_doc_select"] == doc_ids[2]
+    assert at.button(key="gt_next_btn").disabled is True
+    assert at.button(key="gt_next_btn_bottom").disabled is True
+
+    # Step backward via top Prev and bottom Previous buttons
+    at.button(key="gt_prev_btn").click().run()
+    assert not at.exception
+    assert at.session_state["gt_doc_select"] == doc_ids[1]
+
+    at.button(key="gt_prev_btn_bottom").click().run()
+    assert not at.exception
+    assert at.session_state["gt_doc_select"] == doc_ids[0]
+    assert at.button(key="gt_prev_btn").disabled is True
+    assert at.button(key="gt_prev_btn_bottom").disabled is True
+
+
 def test_capstone_output_dir_configurable_in_tab1_and_previewed_in_tab6(tmp_path: Path) -> None:
     db_path = tmp_path / "capstone_cfg.db"
     custom_out = tmp_path / "my_capstone_artifacts"
