@@ -1475,6 +1475,7 @@ def _extract_and_judge_item(
     reasons: list[str] = []
     theta_str = "0.0"
     triage_state = "NEEDS_REVIEW"
+    attempt_usages: list[dict[str, Any]] = []
 
     for attempt in range(1, max(config.max_repair_attempts, 1) + 1):
         try:
@@ -1485,6 +1486,7 @@ def _extract_and_judge_item(
                 model_cfg,
                 client=client,
                 repair_instruction=repair_instruction,
+                usage_sink=attempt_usages,
             )
         except Exception as exc:
             reasons = [f"Extraction attempt {attempt} failed: {exc}"]
@@ -1542,12 +1544,47 @@ def _extract_and_judge_item(
         "skill": skill,
         "resolved_category": category,
         "category_routing_meta": category_routing_meta,
+        "attempt_usages": attempt_usages,
         "extraction_result": extraction_result,
         "judge_passed": judge_passed,
         "prov_complete": prov_complete,
         "reasons": reasons,
         "theta_str": theta_str,
         "triage_state": triage_state,
+    }
+
+
+def _aggregate_llm_telemetry(
+    kie_usages: list[dict[str, Any]], decision_usages: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Aggregate prompt/completion/cache/cost telemetry across KIE and decision-router calls."""
+    all_records = [*kie_usages, *decision_usages]
+    prompt_tokens = sum(int(r.get("prompt_tokens") or 0) for r in all_records)
+    completion_tokens = sum(int(r.get("completion_tokens") or 0) for r in all_records)
+    cached_tokens = sum(int(r.get("cached_tokens") or 0) for r in all_records)
+    cache_write_tokens = sum(int(r.get("cache_write_tokens") or 0) for r in all_records)
+    reasoning_tokens = sum(int(r.get("reasoning_tokens") or 0) for r in all_records)
+    total_cost = Decimal("0")
+    has_cost = False
+    providers: set[str] = set()
+    for r in all_records:
+        if r.get("cost_usd") is not None:
+            total_cost += Decimal(str(r["cost_usd"]))
+            has_cost = True
+        if r.get("upstream_provider"):
+            providers.add(str(r["upstream_provider"]))
+    cache_hit_rate = round(cached_tokens / prompt_tokens, 4) if prompt_tokens > 0 else 0.0
+    return {
+        "kie_calls": len(kie_usages),
+        "decision_calls": len(decision_usages),
+        "prompt_tokens": prompt_tokens,
+        "cached_tokens": cached_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "completion_tokens": completion_tokens,
+        "reasoning_tokens": reasoning_tokens,
+        "cache_hit_rate": cache_hit_rate,
+        "total_cost_usd": str(total_cost.quantize(Decimal("0.000001"))) if has_cost else None,
+        "upstream_providers": sorted(providers),
     }
 
 
@@ -1733,8 +1770,17 @@ def run_v2_pipeline(
         kie_jobs.append((item, doc_row))
 
     completed_kie_count = len(done_kie_ids)
+    kie_usage_records: list[dict[str, Any]] = []
+    decision_usage_records: list[dict[str, Any]] = []
+
+    def _collect_decision_usage() -> None:
+        if active_router is not None:
+            drain = getattr(active_router.client, "drain_usage_records", None)
+            if callable(drain):
+                decision_usage_records.extend(drain())
 
     def _build_summary() -> dict[str, Any]:
+        _collect_decision_usage()
         return {
             "items_total": stats["items_total"],
             "spend_baseline_calculated": stats["spend_baseline_calculated"],
@@ -1747,6 +1793,7 @@ def run_v2_pipeline(
             "kie_remaining": max(total_linked_jobs - completed_kie_count, 0),
             "decision_router_calls": stats["decision_router_calls"],
             "prescreened_non_pcf": stats["prescreened_non_pcf"],
+            "llm_telemetry": _aggregate_llm_telemetry(kie_usage_records, decision_usage_records),
         }
 
     # Phase 1.25: Conservative fail-open Cat. 1 pre-screener to skip VLM/KIE on obvious non-PCF checklists
@@ -1890,6 +1937,8 @@ def run_v2_pipeline(
         cat_routing_meta: dict[str, Any] = result.get("category_routing_meta") or {}
         if cat_routing_meta.get("category_routed_by_decision_model"):
             stats["decision_router_calls"] += 1
+        item_usages: list[dict[str, Any]] = list(result.get("attempt_usages") or [])
+        kie_usage_records.extend(item_usages)
         extraction_result: EPDExtractionResult | None = result["extraction_result"]
         judge_passed: bool = result["judge_passed"]
         prov_complete: bool = result["prov_complete"]
@@ -1917,6 +1966,7 @@ def run_v2_pipeline(
                 "skill_version": skill.version,
                 "skill_sha256": skill.sha256,
                 "chart_findings": doc_row.get("chart_findings", []),
+                "llm_usage": item_usages,
                 **cat_routing_meta,
             },
         )
@@ -2003,6 +2053,13 @@ def run_v2_pipeline(
         db.update_run_status(run_id, "running", _build_summary())
 
     paused_early = False
+    # Group KIE jobs by (category, document_id) so parallel workers hit the exact same
+    # skill prefix and shared-document prefix consecutively within provider prompt-cache TTL.
+    if len(kie_jobs) > 1 and resolved_model.provider != "offline" and client_factory is None:
+        kie_jobs = sorted(
+            kie_jobs,
+            key=lambda pair: (str(pair[1].get("category") or ""), str(pair[1].get("document_id") or "")),
+        )
     effective_workers = (
         1
         if resolved_model.provider == "offline"

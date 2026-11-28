@@ -315,6 +315,18 @@ def render(db: HarnessDB, cfg: dict[str, Any]) -> None:
                     ),
                     "supplier_calc": r["summary"].get("supplier_specific_calculated", 0),
                     "hitl_flagged": r["summary"].get("hitl_flagged", 0),
+                    "cache_hit": (
+                        f"{float(r['summary']['llm_telemetry']['cache_hit_rate']) * 100:.1f}%"
+                        if isinstance(r["summary"].get("llm_telemetry"), dict)
+                        and r["summary"]["llm_telemetry"].get("prompt_tokens", 0) > 0
+                        else "-"
+                    ),
+                    "cost_usd": (
+                        f"${float(r['summary']['llm_telemetry']['total_cost_usd']):.4f}"
+                        if isinstance(r["summary"].get("llm_telemetry"), dict)
+                        and r["summary"]["llm_telemetry"].get("total_cost_usd") is not None
+                        else "-"
+                    ),
                     "started_at": r["started_at"][:19],
                 }
                 for r in runs[:10]

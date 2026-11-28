@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
@@ -13,6 +14,7 @@ from ..calculator.eeio import EEIOFactor
 from ..calculator.units import DECIMAL_PRECISION, map_unit
 from ..config import resolve_model_for_role
 from ..exceptions import CalculatorError
+from ..extraction.client import extract_usage_from_completion
 from ..ingestion.parsers import ParsedDocument
 
 CANONICAL_PURCHASE_UNITS: frozenset[str] = frozenset(
@@ -92,6 +94,14 @@ class OpenAIDecisionClient:
         self._api_key = api_key or (
             profile.api_key.get_secret_value() if profile.api_key is not None else None
         )
+        self._usage_lock = threading.Lock()
+        self.usage_records: list[dict[str, Any]] = []
+
+    def drain_usage_records(self) -> list[dict[str, Any]]:
+        with self._usage_lock:
+            records = list(self.usage_records)
+            self.usage_records.clear()
+            return records
 
     @property
     def is_configured(self) -> bool:
@@ -119,7 +129,9 @@ class OpenAIDecisionClient:
         ]
         is_openrouter = bool(self.endpoint and "openrouter.ai" in self.endpoint.casefold())
         extra_body: dict[str, Any] | None = (
-            {"reasoning": {"effort": "none"}} if is_openrouter else None
+            {"reasoning": {"effort": "none"}, "usage": {"include": True}}
+            if is_openrouter
+            else None
         )
         try:
             resp = client.chat.completions.create(
@@ -132,7 +144,7 @@ class OpenAIDecisionClient:
             )
         except Exception as exc:
             err_low = str(exc).casefold()
-            if any(k in err_low for k in ("response_format", "json_object", "reasoning")):
+            if any(k in err_low for k in ("response_format", "json_object", "reasoning", "usage")):
                 resp = client.chat.completions.create(
                     model=self.model_id,
                     temperature=0,
@@ -141,6 +153,10 @@ class OpenAIDecisionClient:
                 )
             else:
                 raise
+        usage = extract_usage_from_completion(resp, model_id=self.model_id)
+        if usage:
+            with self._usage_lock:
+                self.usage_records.append(usage)
         raw = _strip_json_fences(resp.choices[0].message.content or "{}")
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):

@@ -44,14 +44,101 @@ class MockExtractionClient:
         return self.payload
 
 
-def _build_cache_friendly_messages(
-    system_prompt: str, request: dict[str, Any]
-) -> list[dict[str, str]]:
-    """Order static skill/profile/model rules before dynamic document for automatic prefix caching.
+def _supports_explicit_cache_control(endpoint: str | None, model_id: str | None) -> bool:
+    """Enable multipart cache_control breakpoints on OpenRouter & Anthropic endpoints/models."""
+    ep = (endpoint or "").casefold()
+    mid = (model_id or "").casefold()
+    return (
+        "openrouter.ai" in ep
+        or "anthropic.com" in ep
+        or mid.startswith("anthropic/")
+        or "claude" in mid
+    )
 
-    Placing static extraction rules in the system prefix enables automatic prompt-cache hits across
-    all documents sharing a skill, while placing `document` before `repair_instruction` lets retry
-    attempts cache-hit the entire system + document prefix.
+
+def _is_openrouter_endpoint(endpoint: str | None) -> bool:
+    return bool(endpoint and "openrouter.ai" in endpoint.casefold())
+
+
+def extract_usage_from_completion(completion: Any, *, model_id: str | None = None) -> dict[str, Any]:
+    """Normalize prompt/completion/cache/cost telemetry across OpenRouter, OpenAI, and Anthropic."""
+    usage_obj = getattr(completion, "usage", None)
+    if usage_obj is None:
+        return {}
+    raw: dict[str, Any]
+    if hasattr(usage_obj, "model_dump"):
+        raw = dict(usage_obj.model_dump())
+        extra = getattr(usage_obj, "model_extra", None)
+        if isinstance(extra, dict):
+            raw.update(extra)
+    elif isinstance(usage_obj, dict):
+        raw = dict(usage_obj)
+    else:
+        raw = {}
+
+    prompt_details = raw.get("prompt_tokens_details") or {}
+    if not isinstance(prompt_details, dict):
+        prompt_details = {}
+    comp_details = raw.get("completion_tokens_details") or {}
+    if not isinstance(comp_details, dict):
+        comp_details = {}
+
+    prompt_tokens = int(raw.get("prompt_tokens") or 0)
+    completion_tokens = int(raw.get("completion_tokens") or 0)
+    total_tokens = int(raw.get("total_tokens") or (prompt_tokens + completion_tokens))
+    cached_tokens = int(
+        prompt_details.get("cached_tokens")
+        or raw.get("cache_read_input_tokens")
+        or 0
+    )
+    cache_write_tokens = int(
+        prompt_details.get("cache_write_tokens")
+        or raw.get("cache_creation_input_tokens")
+        or 0
+    )
+    reasoning_tokens = int(comp_details.get("reasoning_tokens") or 0)
+    cost_raw = raw.get("cost")
+    cost_usd = (
+        str(Decimal(str(cost_raw)))
+        if cost_raw is not None and str(cost_raw).strip() != ""
+        else None
+    )
+    comp_extra = getattr(completion, "model_extra", None)
+    upstream_provider = getattr(completion, "provider", None) or (
+        comp_extra.get("provider") if isinstance(comp_extra, dict) else None
+    )
+    cache_hit_rate = (
+        round(cached_tokens / prompt_tokens, 4) if prompt_tokens > 0 else 0.0
+    )
+    return {
+        "model_id": model_id or getattr(completion, "model", None),
+        "upstream_provider": str(upstream_provider) if upstream_provider else None,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+        "cached_tokens": cached_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "reasoning_tokens": reasoning_tokens,
+        "cache_hit_rate": cache_hit_rate,
+        "cost_usd": cost_usd,
+    }
+
+
+def _build_cache_friendly_messages(
+    system_prompt: str,
+    request: dict[str, Any],
+    *,
+    use_cache_control: bool = False,
+) -> list[dict[str, Any]]:
+    """Order static skill/profile/model rules before dynamic document for prompt caching.
+
+    - Breakpoint 1 (system): static SYSTEM_PROMPT + model/profile/skill contract enables
+      cross-document prefix cache hits across all documents sharing a skill.
+    - Breakpoint 2 (user block 1): compact `document` JSON placed strictly before dynamic
+      `INSTRUCTION:` lets retry attempts and shared-PDF ledger rows cache-hit the entire
+      system + document prefix.
+    - When `use_cache_control=True` (OpenRouter / Anthropic), emits multipart text blocks
+      with explicit `cache_control: {"type": "ephemeral"}` markers.
     """
     static_contract = {
         "model": request.get("model"),
@@ -63,15 +150,43 @@ def _build_cache_friendly_messages(
         + "\n\nEXTRACTION_CONTRACT_JSON:\n"
         + json.dumps(static_contract, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     )
-    user_content = json.dumps(
+    document_json = json.dumps(
         {"document": request.get("document")},
         sort_keys=True,
         ensure_ascii=False,
         separators=(",", ":"),
     )
     repair_instruction = request.get("repair_instruction")
-    if repair_instruction:
-        user_content = f"{user_content}\n\nINSTRUCTION:\n{repair_instruction}"
+
+    if use_cache_control:
+        user_blocks: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": document_json,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+        if repair_instruction:
+            user_blocks.append({"type": "text", "text": f"INSTRUCTION:\n{repair_instruction}"})
+        return [
+            {
+                "role": "system",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": system_content,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
+            },
+            {"role": "user", "content": user_blocks},
+        ]
+
+    user_content = (
+        f"{document_json}\n\nINSTRUCTION:\n{repair_instruction}"
+        if repair_instruction
+        else document_json
+    )
     return [
         {"role": "system", "content": system_content},
         {"role": "user", "content": user_content},
@@ -97,15 +212,20 @@ class InstructorOpenAIClient:
         raw = OpenAI(api_key=api_key, base_url=config.endpoint, timeout=120.0)
         self.client = instructor.from_openai(raw)
         self.config = config
+        self.last_usage: dict[str, Any] | None = None
 
     def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
+        use_cc = _supports_explicit_cache_control(self.config.endpoint, self.config.model_id)
+        is_openrouter = _is_openrouter_endpoint(self.config.endpoint)
         inference_options: dict[str, Any] = {
             "model": self.config.model_id,
             "temperature": 0,
             "max_retries": 2,
             "strict": False,
             "response_model": ExtractionPayload,
-            "messages": _build_cache_friendly_messages(system_prompt, request),
+            "messages": _build_cache_friendly_messages(
+                system_prompt, request, use_cache_control=use_cc
+            ),
         }
         is_gemini_compat = bool(
             self.config.endpoint and "generativelanguage.googleapis.com" in self.config.endpoint
@@ -114,15 +234,37 @@ class InstructorOpenAIClient:
             inference_options["seed"] = self.config.seed
         if self.config.reasoning_effort is not None:
             inference_options["reasoning_effort"] = self.config.reasoning_effort
+        if is_openrouter:
+            inference_options["extra_body"] = {"usage": {"include": True}}
 
-        # Gracefully strip optional parameters (reasoning_effort / seed) if rejected by a provider
-        for _ in range(3):
+        # Gracefully strip optional parameters (cache_control / extra_body / reasoning_effort / seed) if rejected
+        for _ in range(4):
             try:
-                response = self.client.chat.completions.create(**inference_options)
-                return response.model_dump(mode="json")
+                response, completion = self.client.chat.completions.create_with_completion(
+                    **inference_options
+                )
+                self.last_usage = extract_usage_from_completion(
+                    completion, model_id=self.config.model_id
+                )
+                dumped: dict[str, Any] = response.model_dump(mode="json")
+                return dumped
             except Exception as exc:
                 err_lower = str(exc).casefold()
                 stripped = False
+                if use_cc and (
+                    "cache_control" in err_lower
+                    or "content" in err_lower
+                    or "multipart" in err_lower
+                    or "array" in err_lower
+                ):
+                    use_cc = False
+                    inference_options["messages"] = _build_cache_friendly_messages(
+                        system_prompt, request, use_cache_control=False
+                    )
+                    stripped = True
+                if "extra_body" in inference_options and "usage" in err_lower:
+                    inference_options.pop("extra_body", None)
+                    stripped = True
                 if "reasoning_effort" in inference_options and (
                     "reasoning_effort" in err_lower
                     or "reasoning effort" in err_lower
@@ -148,6 +290,7 @@ def extract(
     *,
     client: StructuredExtractionClient | None = None,
     repair_instruction: str | None = None,
+    usage_sink: list[dict[str, Any]] | None = None,
 ) -> EPDExtractionResult:
     if document.document_sha256 is None:
         raise ValueError("parsed document must have a content hash")
@@ -176,6 +319,10 @@ def extract(
         },
         system_prompt=SYSTEM_PROMPT,
     )
+    if usage_sink is not None:
+        client_usage = getattr(active_client, "last_usage", None)
+        if isinstance(client_usage, dict) and client_usage:
+            usage_sink.append(dict(client_usage))
     selected = select_requested_fields(payload, profile)
     selected.setdefault("validation_status", "needs_review")
     # Backfill deterministic document identity on citations if omitted/truncated by an LLM
