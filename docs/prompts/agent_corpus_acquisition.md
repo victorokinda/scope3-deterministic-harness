@@ -48,11 +48,16 @@ For each candidate, record before finalizing selection:
 2. Download original bytes unchanged via official public URLs; record UTC retrieval timestamp, final URL (stripped of any tokens), HTTP status, byte length, MIME type, and original filename.
 3. Compute **SHA-256** immediately upon download and verify:
    - **Zero overlap** against the frozen v2 corpus SHA-256 set and within the v3 corpus (`prior_corpus_overlap_checked: true`).
-   - **Mechanical readability pre-check (deterministic Python / `pymupdf` only — zero LLM calls):**
+   - **Mechanical readability & reconcilability pre-check (deterministic Python / `pymupdf` only — zero LLM calls):**
      - Confirm the PDF opens cleanly (`page_count >= 1`, unencrypted, non-corrupt).
      - Record extracted text character count, table presence, and embedded vector/raster chart cues (`visual_chart_present`).
-     - Confirm **Cat. 2** candidates actually contain carbon footprint / GWP disclosure cues (preventing accidental non-PCF Eco checklists from entering Cat. 2).
-     - Confirm **Cat. 1** negative controls match their designated `cat1_archetype` (e.g., `non_pcf_no_co2e` truly lacks CO2e/GWP figures; `ambiguous_multi_variant` genuinely lists multiple distinct product/mix variants).
+     - Confirm **Cat. 2** candidates actually contain carbon footprint / GWP disclosure cues (preventing accidental non-PCF Eco checklists from entering Cat. 2) AND inspect their exact declared/functional unit (rejecting annualized units such as `1 m^2·year` over a 60-year RSL when pairing against area-based procurement rows).
+     - Inspect whether a **Cat. 2** candidate declares multiple LCA result tables / product variants (e.g., multi-weight carpet EPDs, multi-model HVAC/frame EPDs, or multi-configuration Apple PERs with distinct sizes/storage capacities) and record the exact primary variant/configuration name that has a complete cradle-to-gate or stage-breakdown table.
+     - Confirm **Cat. 1** negative controls match their designated `cat1_archetype` even under **VLM-enabled** runs:
+       - `non_pcf_no_co2e`: truly contains zero CO2e/GWP figures;
+       - `ambiguous_multi_variant`: genuinely lists multiple distinct product/mix LCA tables while the ledger row omits SKU/mix class;
+       - `missing_physical_bridge`: paired unit is dimensionally incompatible with the declared unit AND neither the ledger nor the EPD provides a single unambiguous physical bridge (note: a thickness *range* such as `10–38 mm` is NOT a valid bridge);
+       - `missing_cradle_to_gate_boundary`: truly lacks BOTH explicit `A1–A3` / Manufacturing kg CO2e AND parseable stage percentages in text or charts (e.g., an unlabelled pie chart with total-only CO2e — NOT an archive PER that still prints `Production 57%` in text/chart).
 4. Store original PDFs strictly outside Git under `/mnt/c/dev/capstone/scope3-evaluation-v3/raw_documents/` and write `/mnt/c/dev/capstone/scope3-evaluation-v3/SHA256SUMS.txt`.
 
 ## Stage 3 — Pair to an enterprise-realistic activity ledger (`synthetic_ledger`)
@@ -60,13 +65,17 @@ For each candidate, record before finalizing selection:
 When an authorized real procurement extract is unavailable, construct a clearly labeled enterprise-realistic synthetic procurement ledger (`/mnt/c/dev/capstone/scope3-evaluation-v3/ledger/realistic_synthetic_ledger.csv`) with `ledger_pair.status = "synthetic_ledger"`:
 
 - **Minimum columns:** `item_id`, `description`, `supplier`, `purchase_date`, `quantity`, `unit`, `unit_price`, `total_price`, `currency`, `eeio_sector`, `linked_document_id` (filename or SHA-256 reference), `reconcilability_stratum`, `cat1_archetype`, `ledger_unit_complexity`.
-- **Cat. 2 Enterprise Realism Rules (`n = 32`):**
-  - Every Cat. 2 row MUST be human-reconcilable from the PDF + ledger row alone (specify exact SKU/variant/strength class whenever the EPD covers a product family; never create accidental missing bridges).
+- **Cat. 2 Enterprise Realism & Anti-Ambiguity QA Rules (`n = 32`):**
+  - Every Cat. 2 row MUST be unambiguously human-reconcilable from the PDF + ledger row alone — zero artificial ambiguities that would cause spurious Cat. 2 HITL failures:
+    - **Exact Variant / Configuration Pinning:** Whenever a Cat. 2 EPD reports multiple product datasets/tables OR an IT PER reports multiple chip/screen-size/storage configurations (e.g., Apple PERs listing `11-inch`/`13-inch` and `256GB`–`2TB`), the ledger `description` MUST verbatim-name the EXACT single product variant/model/size/storage whose complete cradle-to-gate or stage-breakdown table appears in the PDF. Never write generic or combined descriptions (e.g., `"11-inch and 13-inch"` or an unnamed product family).
+    - **Dimensional & Thickness Reconcilability:** Never pair a 2D area purchase unit (e.g., `4x8 ft sheet`, `sq ft`) against a volume-declared (`1 m^3`) EPD unless either (a) the ledger unit/description explicitly specifies the exact purchased thickness (e.g., `19mm 4x8 ft board`) OR (b) the EPD declares a single fixed thickness (never a thickness range such as `10–38 mm`). Similarly, when an area-declared EPD specifies a reference thickness (e.g., `1 m^2 at 100 mm`), include that exact thickness in the ledger description.
+    - **Functional-Unit Compatibility:** Never pair an area-based procurement unit against an annualized functional unit (e.g., `1 m^2·year` over a 60-year Reference Service Life) on a Cat. 2 row.
+    - **Mandatory Pre-Flight QA Pass (Zero LLM Calls):** Before freezing `realistic_synthetic_ledger.csv` and ingesting into SQLite, run a deterministic `pymupdf` cross-check verifying every Cat. 2 row against its paired PDF for exact variant match, declared-unit compatibility, and zero missing bridges, and every Cat. 1 row for airtight archetype fidelity.
   - Include realistic enterprise unit diversity across the 32 Cat. 2 rows:
     - ~40% direct canonical SI / piece units (`kg`, `m^2`, `m^3`, `metric ton`, `piece`/`laptop`/`server`/`monitor`);
     - ~25% imperial / US units (`cubic yard`, `sq ft`, `lb`, `linear foot`, `gallon`) testing deterministic Pint/Decimal conversion and cited density bridges;
-    - ~20% standard packaged units (`50 lb bag`, `100 sq ft roll`, `4x8 ft sheet`, `5 gallon pail`, `25 kg bag`);
-    - ~15% realistic messy ERP unit phrasings (`drum (25 kg net)`, `MT`, `4' x 8' drywall panel`, `each (1U rackmount)`, `20kg pail`) to honestly benchmark Workstream 3's audited `DecisionRouter`.
+    - ~20% standard packaged units (`50 lb bag`, `100 sq ft roll`, `4x8 ft sheet`, `19mm 4x8 ft board`, `5 gallon pail`, `25 kg bag`);
+    - ~15% realistic messy ERP unit phrasings (`drum (25 kg net)`, `MT`, `4' x 8' panel`, `each (2U rackmount)`, `20kg pail`) to honestly benchmark Workstream 3's audited `DecisionRouter`.
   - Use realistic 2025–2026 procurement dates, realistic commercial unit prices and USD totals, and real manufacturer/distributor names.
 - **Cat. 1 Negative Control Pairing Rules (`n = 8`):**
   - Pair each of the 8 Cat. 1 documents strictly to exercise its designated `cat1_archetype` (`non_pcf_no_co2e`, `ambiguous_multi_variant`, `missing_physical_bridge`, `missing_cradle_to_gate_boundary`).
