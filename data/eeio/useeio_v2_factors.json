@@ -104,6 +104,94 @@
       "keywords": ["monitor", "display", "rack", "enclosure", "peripheral", "kvm"]
     },
     {
+      "factor_id": "USEEIO-325199",
+      "sector_code": "325199",
+      "sector_name": "All other basic organic chemical manufacturing",
+      "category": "chemical",
+      "kg_co2e_per_usd": "1.280",
+      "keywords": ["chemical", "silicone", "plasticizer", "glyceride", "oleate", "starch ether", "tartaric", "organic acid", "solvent", "reagent"]
+    },
+    {
+      "factor_id": "USEEIO-325611",
+      "sector_code": "325611",
+      "sector_name": "Soap and other detergent manufacturing",
+      "category": "chemical",
+      "kg_co2e_per_usd": "0.562",
+      "keywords": ["detergent", "disinfectant", "descaler", "cleaner", "surfactant", "bleach", "laundry", "ultracare", "aquoxil", "alox"]
+    },
+    {
+      "factor_id": "USEEIO-325510",
+      "sector_code": "325510",
+      "sector_name": "Paint and coating manufacturing",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.764",
+      "keywords": ["paint", "coating", "plaster", "stucco", "primer", "finish", "sealant", "sigma profile"]
+    },
+    {
+      "factor_id": "USEEIO-311511",
+      "sector_code": "311511",
+      "sector_name": "Fluid milk and dairy product manufacturing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "1.425",
+      "keywords": ["dairy", "yogurt", "yoghurt", "milk", "cream", "cheese", "butter"]
+    },
+    {
+      "factor_id": "USEEIO-311611",
+      "sector_code": "311611",
+      "sector_name": "Animal (except poultry) slaughtering and meat processing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "2.650",
+      "keywords": ["beef", "bovine", "cattle", "veal", "pork", "lamb", "red meat"]
+    },
+    {
+      "factor_id": "USEEIO-311615",
+      "sector_code": "311615",
+      "sector_name": "Poultry processing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "1.180",
+      "keywords": ["poultry", "chicken", "turkey", "pollo"]
+    },
+    {
+      "factor_id": "USEEIO-311421",
+      "sector_code": "311421",
+      "sector_name": "Fruit and vegetable canning and specialty food manufacturing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "0.785",
+      "keywords": ["canned", "peach", "peaches", "fruit", "biscuit", "frollino", "bakery", "packaged food", "syrup"]
+    },
+    {
+      "factor_id": "USEEIO-326112",
+      "sector_code": "326112",
+      "sector_name": "Plastics packaging film, sheet, and compound manufacturing",
+      "category": "paper_plastic",
+      "kg_co2e_per_usd": "0.945",
+      "keywords": ["plastic", "polyethylene", "polypropylene", "polyolefin", "pe film", "flexible film", "masterbatch", "polyurethane", "polymer", "compound", "granulate", "crosslinkable"]
+    },
+    {
+      "factor_id": "USEEIO-327213",
+      "sector_code": "327213",
+      "sector_name": "Glass container manufacturing",
+      "category": "metal_mineral_plastic_glass",
+      "kg_co2e_per_usd": "0.815",
+      "keywords": ["glass bottle", "flint glass", "beverage bottle", "glass container", "jar"]
+    },
+    {
+      "factor_id": "USEEIO-313110",
+      "sector_code": "313110",
+      "sector_name": "Fiber, yarn, and thread mills",
+      "category": "textiles",
+      "kg_co2e_per_usd": "0.892",
+      "keywords": ["yarn", "textile", "polyester", "re-pet", "fabric", "thread", "fiber", "filament"]
+    },
+    {
+      "factor_id": "USEEIO-336390",
+      "sector_code": "336390",
+      "sector_name": "Other motor vehicle parts and glazing manufacturing",
+      "category": "general_epd",
+      "kg_co2e_per_usd": "0.485",
+      "keywords": ["windshield", "windscreen", "automotive glass", "vehicle glazing", "motor vehicle"]
+    },
+    {
       "factor_id": "USEEIO-236220",
       "sector_code": "236220",
       "sector_name": "Commercial and institutional building construction (general fallback)",

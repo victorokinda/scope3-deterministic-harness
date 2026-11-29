@@ -1245,3 +1245,291 @@ def test_v3_thickness_bridge_3d_sheets_and_dimensional_gap_loop(tmp_path: Path) 
         "MISSING_UNIT_BRIDGE" in r and "EcoMaxx 10 - 38 mm" in r and "(p. 1)" in r
         for r in exts["BD-RANGE"]["reasons"]
     )
+
+
+def test_v4_family_skill_routing_and_expanded_useeio_sectors() -> None:
+    from src.calculator.eeio import load_eeio_table
+    from src.pipeline.v2_runner import _resolve_skill
+
+    expected_skills = {
+        "chemical": "chemical",
+        "construction_epd": "construction_epd",
+        "food_beverages": "food_beverages",
+        "metal_mineral_plastic_glass": "metal_mineral_plastic_glass",
+        "paper_plastic": "paper_plastic",
+        "textiles": "textiles",
+        "general_epd": "general_epd",
+        "it_equipment_pcf": "it_equipment_pcf",
+    }
+    for cat, expected_id in expected_skills.items():
+        skill = _resolve_skill(cat, None)
+        assert skill.skill_id == expected_id
+
+    catalog = load_eeio_table()
+    assert catalog[0].factor_id == "USEEIO-327320"
+    assert catalog[-1].factor_id == "USEEIO-236220"
+
+    assert match_eeio_factor("Tartaric Acid industrial chemical").factor.factor_id == "USEEIO-325199"
+    assert match_eeio_factor("AQUOXIL laundry disinfectant detergent").factor.factor_id == "USEEIO-325611"
+    assert match_eeio_factor("Yogurt Yomo Food Service dairy").factor.factor_id == "USEEIO-311511"
+    assert match_eeio_factor("Fresh boneless bovine beef meat").factor.factor_id == "USEEIO-311611"
+    assert match_eeio_factor("Organic chicken breast poultry").factor.factor_id == "USEEIO-311615"
+    assert match_eeio_factor("Canned peaches in light syrup").factor.factor_id == "USEEIO-311421"
+    assert match_eeio_factor("Coloured PE flexible film packaging").factor.factor_id == "USEEIO-326112"
+    assert match_eeio_factor("Flint glass beverage bottle 750ml").factor.factor_id == "USEEIO-327213"
+    assert match_eeio_factor("Recycled polyester Re-PET yarn").factor.factor_id == "USEEIO-313110"
+    assert match_eeio_factor("Laminated coated automotive windshield").factor.factor_id == "USEEIO-336390"
+
+
+def test_v4_capstone_multicategory_disaggregation_and_kg_normalization(tmp_path: Path) -> None:
+    import csv as _csv
+
+    import pymupdf
+    from src.extraction.client import MockExtractionClient
+
+    def _write_pdf(path: Path, body: str) -> Path:
+        pdf_doc = pymupdf.open()
+        page = pdf_doc.new_page()
+        page.insert_text((72, 72), body)
+        pdf_doc.save(path)
+        pdf_doc.close()
+        return path
+
+    db = HarnessDB(tmp_path / "v4_modes.db")
+
+    chem_pdf = _write_pdf(
+        tmp_path / "chem.pdf",
+        "Environmental Product Declaration\nAQUOXIL\nDeclared unit: 1 kg\nLifecycle Module A1-A3 GWP-total: 0.50 kg CO2e/kg\nUpstream 0.30 Core 0.20 kg CO2e/kg",
+    )
+    metal_pdf = _write_pdf(
+        tmp_path / "metal.pdf",
+        "Environmental Product Declaration\nAluminium Ingot\nDeclared unit: 1 metric ton\nLifecycle Module A1-A3 GWP-total: 2540 kg CO2e/t",
+    )
+    chem_doc = ingest_file_to_db(chem_pdf, db, parser_choice="pymupdf")
+    metal_doc = ingest_file_to_db(metal_pdf, db, parser_choice="pymupdf")
+    db.update_document_category(chem_doc.document_id, "chemical")
+    db.update_document_category(metal_doc.document_id, "metal_mineral_plastic_glass")
+
+    db.upsert_ground_truth(
+        document_id=chem_doc.document_id,
+        annotator="pcfbench",
+        category="chemical",
+        expected={"gwp_value": "0.5", "gwp_unit": "kg_CO2e/kg"},
+    )
+    db.upsert_ground_truth(
+        document_id=metal_doc.document_id,
+        annotator="pcfbench",
+        category="metal_mineral_plastic_glass",
+        expected={"gwp_value": "2.54", "gwp_unit": "kg_CO2e/kg"},
+    )
+
+    ledger_csv = tmp_path / "v4_ledger.csv"
+    ledger_csv.write_text(
+        "item_id,description,supplier,purchase_date,quantity,unit,unit_price,total_price,currency,eeio_sector,linked_document_id\n"
+        f"V4-001,AQUOXIL laundry disinfectant,ECOSI,2026-03-01,500,kg,4.20,2100.00,USD,USEEIO-325611,{chem_doc.document_id}\n"
+        f"V4-002,Aluminium ingot EN AB44100,Intals,2026-03-02,2,metric ton,2650.00,5300.00,USD,USEEIO-331313,{metal_doc.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(ledger_csv).items)
+
+    # Run pipeline with split A1+A3 (0.30 + 0.20 = 0.50 kg_CO2e/kg) and per-tonne (2540 kg_CO2e/metric_ton -> 2.54 kg_CO2e/kg)
+    def _mock_factory(doc_row: dict) -> MockExtractionClient:
+        if doc_row["document_id"] == chem_doc.document_id:
+            return MockExtractionClient(
+                {
+                    "report_title": "AQUOXIL EPD",
+                    "product_variants": [
+                        {"variant_id": "v1", "product_name_raw": "AQUOXIL", "citation_ids": ["c1"]}
+                    ],
+                    "declared_units": [
+                        {
+                            "raw_text": "1 kg",
+                            "quantity_raw": "1",
+                            "quantity": "1",
+                            "canonical_unit": "kg",
+                            "unit_mapping_status": "mapped",
+                            "functional_or_declared": "declared",
+                            "epistemic_status": "reported",
+                            "citation_ids": ["c1"],
+                        }
+                    ],
+                    "lifecycle_values": [
+                        {
+                            "value_id": "val-a1",
+                            "indicator_raw": "GWP-fossil",
+                            "indicator_canonical": "GWP-fossil",
+                            "module_raw": "Upstream",
+                            "module_canonical": "A1",
+                            "value_raw": "0.30",
+                            "value": "0.30",
+                            "unit_raw": "kg CO2e/kg",
+                            "unit_canonical": "kg_CO2e/kg",
+                            "product_variant_id": "v1",
+                            "scenario_id": "scen-1",
+                            "reported_method": "EN 15804+A2",
+                            "boundary_raw": "cradle_to_gate",
+                            "citation_ids": ["c1"],
+                            "mapping_status": "mapped",
+                            "epistemic_status": "reported",
+                        },
+                        {
+                            "value_id": "val-a3",
+                            "indicator_raw": "GWP-fossil",
+                            "indicator_canonical": "GWP-fossil",
+                            "module_raw": "Core",
+                            "module_canonical": "A3",
+                            "value_raw": "0.20",
+                            "value": "0.20",
+                            "unit_raw": "kg CO2e/kg",
+                            "unit_canonical": "kg_CO2e/kg",
+                            "product_variant_id": "v1",
+                            "scenario_id": "scen-1",
+                            "reported_method": "EN 15804+A2",
+                            "boundary_raw": "cradle_to_gate",
+                            "citation_ids": ["c1"],
+                            "mapping_status": "mapped",
+                            "epistemic_status": "reported",
+                        },
+                    ],
+                    "citations": [
+                        {
+                            "citation_id": "c1",
+                            "document_id": chem_doc.document_id,
+                            "document_sha256": chem_doc.sha256,
+                            "source_artifact_id": "a1",
+                            "page_number": 1,
+                            "element_id": "p1-b0",
+                            "text_excerpt": "Declared unit: 1 kg\nLifecycle Module A1-A3 GWP-total: 0.50 kg CO2e/kg\nUpstream 0.30 Core 0.20 kg CO2e/kg",
+                        }
+                    ],
+                    "uncertainties": [],
+                    "composite_confidence": "0.96",
+                    "validation_status": "needs_review",
+                }
+            )
+        return MockExtractionClient(
+            {
+                "report_title": "Aluminium Ingot EPD",
+                "product_variants": [
+                    {
+                        "variant_id": "v1",
+                        "product_name_raw": "Aluminium Ingot",
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "declared_units": [
+                    {
+                        "raw_text": "1 metric ton",
+                        "quantity_raw": "1",
+                        "quantity": "1",
+                        "canonical_unit": "metric_ton",
+                        "unit_mapping_status": "mapped",
+                        "functional_or_declared": "declared",
+                        "epistemic_status": "reported",
+                        "citation_ids": ["c1"],
+                    }
+                ],
+                "lifecycle_values": [
+                    {
+                        "value_id": "val-1",
+                        "indicator_raw": "GWP-fossil",
+                        "indicator_canonical": "GWP-fossil",
+                        "module_raw": "A1-A3",
+                        "module_canonical": "A1-A3",
+                        "value_raw": "2540",
+                        "value": "2540",
+                        "unit_raw": "kg CO2e/t",
+                        "unit_canonical": "kg_CO2e/metric_ton",
+                        "product_variant_id": "v1",
+                        "scenario_id": "scen-1",
+                        "reported_method": "EN 15804+A2",
+                        "boundary_raw": "cradle_to_gate",
+                        "citation_ids": ["c1"],
+                        "mapping_status": "mapped",
+                        "epistemic_status": "reported",
+                    }
+                ],
+                "citations": [
+                    {
+                        "citation_id": "c1",
+                        "document_id": metal_doc.document_id,
+                        "document_sha256": metal_doc.sha256,
+                        "source_artifact_id": "a1",
+                        "page_number": 1,
+                        "element_id": "p1-b0",
+                        "text_excerpt": "Declared unit: 1 metric ton\nLifecycle Module A1-A3 GWP-total: 2540 kg CO2e/t",
+                    }
+                ],
+                "uncertainties": [],
+                "composite_confidence": "0.97",
+                "validation_status": "needs_review",
+            }
+        )
+
+    run_summary = run_v2_pipeline(
+        db,
+        RunConfig(
+            project_id="default",
+            mode="default",
+            model_provider="offline",
+            enable_chart_vlm=False,
+            enable_decision_router=False,
+        ),
+        client_factory=_mock_factory,
+    )
+    cached_by_doc = {
+        str(e["document_id"]): e for e in db.list_run_extractions(run_summary["run_id"])
+    }
+    assert cached_by_doc[chem_doc.document_id]["skill_id"] == "chemical"
+    assert cached_by_doc[metal_doc.document_id]["skill_id"] == "metal_mineral_plastic_glass"
+
+    chem_score = evaluate_skill_against_ground_truth(
+        db,
+        skill_path=Path("src/skills/chemical.v1.json"),
+        model_provider="offline",
+        category_filter="chemical",
+        cached_extractions=cached_by_doc,
+    )
+    assert chem_score["documents_evaluated"] == 1
+    assert chem_score["f1"] == "1.0000"
+
+    metal_score = evaluate_skill_against_ground_truth(
+        db,
+        skill_path=Path("src/skills/metal_mineral_plastic_glass.v1.json"),
+        model_provider="offline",
+        category_filter="metal_mineral_plastic_glass",
+        cached_extractions=cached_by_doc,
+    )
+    assert metal_score["documents_evaluated"] == 1
+    assert metal_score["f1"] == "1.0000"
+
+    # Full run_capstone_benchmark disaggregates dynamically across both categories + all_categories
+    cap_dir = tmp_path / "cap_v4"
+    cap = run_capstone_benchmark(
+        db,
+        tiers=[
+            {
+                "tier": "midtier",
+                "provider": "offline",
+                "model_id": "offline-midtier",
+                "model_version": "1.0",
+            }
+        ],
+        output_dir=cap_dir,
+        enable_chart_vlm=False,
+        enable_decision_router=False,
+    )
+    by_cat = cap["tiers"][0]["by_category"]
+    assert set(by_cat.keys()) == {"chemical", "metal_mineral_plastic_glass", "all_categories"}
+    assert by_cat["chemical"]["documents"] == 1
+    assert by_cat["metal_mineral_plastic_glass"]["documents"] == 1
+    assert by_cat["all_categories"]["documents"] == 2
+    assert by_cat["all_categories"]["f1"] == "1.0000"
+
+    with (cap_dir / "capstone_metrics.csv").open(encoding="utf-8") as fh:
+        rows = list(_csv.DictReader(fh))
+    assert {r["corpus_type"] for r in rows} == {
+        "chemical",
+        "metal_mineral_plastic_glass",
+        "all_categories",
+    }

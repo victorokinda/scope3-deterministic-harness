@@ -11,7 +11,8 @@ from typing import Any
 
 from ..extraction.client import extract
 from ..extraction.profiles import ExtractionProfile
-from ..extraction.skills import load_skill
+from ..extraction.skills import ClimateSkill, load_skill
+from ..models.extraction import EPDExtractionResult
 from ..pipeline.v2_runner import (
     HeuristicOfflineClient,
     RunConfig,
@@ -21,6 +22,19 @@ from ..pipeline.v2_runner import (
 )
 from ..store.db import HarnessDB
 from .metrics import field_metrics
+from .pcfbench_cv import _preferred_indicator_for_skill, resolve_kgco2e_per_kg, values_match
+
+_SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
+
+
+def _skill_path_for_category(category: str) -> Path:
+    candidate = _SKILLS_DIR / f"{category}.v1.json"
+    if candidate.is_file():
+        return candidate
+    fallback = _SKILLS_DIR / "general_epd.v1.json"
+    if fallback.is_file():
+        return fallback
+    return _SKILLS_DIR / "construction_epd.v1.json"
 
 
 def _extract_comparable_fields(extraction_dict: dict[str, Any]) -> dict[str, str | None]:
@@ -36,6 +50,33 @@ def _extract_comparable_fields(extraction_dict: dict[str, Any]) -> dict[str, str
     }
 
 
+def _extract_normalized_comparable_fields(
+    ext: EPDExtractionResult,
+    exp_raw: dict[str, Any],
+    skill: ClimateSkill,
+) -> dict[str, str | None]:
+    """Compare extracted fields against ground truth, normalizing cradle-to-gate GWP to 1 kg when gold is kg_CO2e/kg."""
+    pred = _extract_comparable_fields(ext.model_dump(mode="json"))
+    exp_unit = str(exp_raw.get("gwp_unit") or "").strip()
+    if exp_unit == "kg_CO2e/kg":
+        is_food = skill.skill_id == "food_beverages"
+        norm_val, _tag, _conv, _err = resolve_kgco2e_per_kg(
+            ext,
+            prefer_indicator=_preferred_indicator_for_skill(skill),
+            fallback_declared_unit="kg",
+            allow_multi_subcolumn=is_food,
+            prefer_total_if_high_biogenic=is_food,
+        )
+        if norm_val is not None:
+            pred["gwp_unit"] = "kg_CO2e/kg"
+            exp_val = exp_raw.get("gwp_value")
+            if exp_val is not None and values_match(norm_val, exp_val):
+                pred["gwp_value"] = str(exp_val)
+            else:
+                pred["gwp_value"] = str(norm_val)
+    return pred
+
+
 def evaluate_skill_against_ground_truth(
     db: HarnessDB,
     *,
@@ -47,6 +88,8 @@ def evaluate_skill_against_ground_truth(
     api_key_env: str | None = None,
     env_file: Path | str = ".env",
     target_f1: Decimal = Decimal("0.95"),
+    category_filter: str | None = None,
+    cached_extractions: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """CLI-first Optimization mode: score a skill file against SQLite ground_truth labels."""
     from ..config import resolve_model_for_role
@@ -83,34 +126,59 @@ def evaluate_skill_against_ground_truth(
         doc = docs_by_id.get(gt["document_id"])
         if not doc:
             continue
-        if skill.supported_categories and doc["category"] not in skill.supported_categories:
+        if category_filter is not None:
+            if doc["category"] != category_filter:
+                continue
+        elif skill.supported_categories and doc["category"] not in skill.supported_categories:
             continue
-        parsed = parsed_document_from_db(doc)
-        if resolved.provider == "offline":
-            client = HeuristicOfflineClient(doc)
-        else:
-            client = None
-        mcfg = resolved.to_model_config()
-        t0 = time.perf_counter()
-        try:
-            ext = extract(parsed, profile, skill, mcfg, client=client)
-            elapsed = time.perf_counter() - t0
-            latencies.append(elapsed)
-            prov_ok, prov_issues = _check_provenance_completeness(ext)
-            if prov_ok:
-                prov_passes += 1
-            pred_fields = _extract_comparable_fields(ext.model_dump(mode="json"))
-            err = None
-        except Exception as exc:
-            elapsed = time.perf_counter() - t0
-            latencies.append(elapsed)
-            prov_ok, prov_issues = False, [str(exc)]
-            pred_fields = {
-                k: None for k in ("gwp_value", "gwp_unit", "module", "indicator", "declared_unit")
-            }
-            err = str(exc)
 
         exp_raw = gt["expected"]
+        cached = (cached_extractions or {}).get(doc["document_id"])
+        if cached is not None:
+            raw_lat = (cached.get("provenance") or {}).get("latency_s")
+            elapsed = float(raw_lat) if isinstance(raw_lat, (int, float)) else 0.0
+            latencies.append(elapsed)
+            try:
+                ext = EPDExtractionResult.model_validate(cached["payload"])
+                prov_ok, prov_issues = _check_provenance_completeness(ext)
+                if prov_ok:
+                    prov_passes += 1
+                pred_fields = _extract_normalized_comparable_fields(ext, exp_raw, skill)
+                err = None
+            except Exception as exc:
+                prov_ok, prov_issues = False, [str(exc)]
+                pred_fields = {
+                    k: None
+                    for k in ("gwp_value", "gwp_unit", "module", "indicator", "declared_unit")
+                }
+                err = str(exc)
+        else:
+            parsed = parsed_document_from_db(doc)
+            if resolved.provider == "offline":
+                client = HeuristicOfflineClient(doc)
+            else:
+                client = None
+            mcfg = resolved.to_model_config()
+            t0 = time.perf_counter()
+            try:
+                ext = extract(parsed, profile, skill, mcfg, client=client)
+                elapsed = time.perf_counter() - t0
+                latencies.append(elapsed)
+                prov_ok, prov_issues = _check_provenance_completeness(ext)
+                if prov_ok:
+                    prov_passes += 1
+                pred_fields = _extract_normalized_comparable_fields(ext, exp_raw, skill)
+                err = None
+            except Exception as exc:
+                elapsed = time.perf_counter() - t0
+                latencies.append(elapsed)
+                prov_ok, prov_issues = False, [str(exc)]
+                pred_fields = {
+                    k: None
+                    for k in ("gwp_value", "gwp_unit", "module", "indicator", "declared_unit")
+                }
+                err = str(exc)
+
         diffs: dict[str, dict[str, Any]] = {}
         for field_name in ("gwp_value", "gwp_unit", "module", "indicator", "declared_unit"):
             if field_name not in exp_raw:
@@ -150,6 +218,12 @@ def evaluate_skill_against_ground_truth(
         "precision": str(round(fm.precision, 4)) if fm and fm.precision is not None else "NA",
         "recall": str(round(fm.recall, 4)) if fm and fm.recall is not None else "NA",
         "f1": str(round(f1_val, 4)) if f1_val is not None else "NA",
+        "field_counts": {
+            "tp": fm.true_positive if fm else 0,
+            "fp": fm.false_positive if fm else 0,
+            "fn": fm.false_negative if fm else 0,
+        },
+        "provenance_passes": prov_passes,
         "target_f1": str(target_f1),
         "target_met": hit_target,
         "provenance_pass_rate": f"{prov_passes}/{len(per_doc)}" if per_doc else "NA",
@@ -222,9 +296,35 @@ def run_capstone_benchmark(
             on_event=_tier_event if callable(on_event) else None,
         )
 
-        # Disaggregate by corpus type against ground truth if available
+        # Reuse extractions produced by the pipeline run to keep metrics aligned & avoid duplicate LLM calls
+        run_id = pipeline_summary.get("run_id")
+        cached_by_doc: dict[str, dict[str, Any]] = {}
+        if isinstance(run_id, str) and run_id:
+            for ext_row in db.list_run_extractions(run_id):
+                cached_by_doc[str(ext_row["document_id"])] = ext_row
+
+        # Dynamically disaggregate across all categories present in ground truth
+        gt_cats_present = {
+            str(docs_by_id.get(g["document_id"], {}).get("category") or g.get("category") or "")
+            for g in gt_rows
+            if g["document_id"] in docs_by_id
+        }
+        gt_cats_present.discard("")
+        if gt_cats_present:
+            preferred_order = [
+                c for c in ("construction_epd", "it_equipment_pcf") if c in gt_cats_present
+            ]
+            other_cats = sorted(gt_cats_present - set(preferred_order))
+            categories_to_score = tuple(preferred_order + other_cats)
+        else:
+            categories_to_score = ("construction_epd", "it_equipment_pcf")
+
         by_category: dict[str, dict[str, Any]] = {}
-        for category in ("construction_epd", "it_equipment_pcf"):
+        agg_tp = agg_fp = agg_fn = agg_docs = agg_prov = 0
+        agg_latencies: list[float] = []
+        non_empty_cats = 0
+
+        for category in categories_to_score:
             cat_gt = [
                 g
                 for g in gt_rows
@@ -238,7 +338,7 @@ def run_capstone_benchmark(
                     "f1": "NA",
                 }
                 continue
-            skill_file = Path("src/skills") / f"{category}.v1.json"
+            skill_file = _skill_path_for_category(category)
             score = evaluate_skill_against_ground_truth(
                 db,
                 skill_path=skill_file,
@@ -248,6 +348,8 @@ def run_capstone_benchmark(
                 endpoint=endpoint,
                 api_key_env=api_key_env,
                 env_file=env_file,
+                category_filter=category,
+                cached_extractions=cached_by_doc,
             )
             by_category[category] = {
                 "documents": score["documents_evaluated"],
@@ -256,6 +358,38 @@ def run_capstone_benchmark(
                 "f1": score["f1"],
                 "provenance_pass_rate": score["provenance_pass_rate"],
                 "median_latency_s": score["median_latency_s"],
+            }
+            if score["documents_evaluated"] > 0:
+                non_empty_cats += 1
+                counts = score.get("field_counts") or {}
+                agg_tp += int(counts.get("tp", 0))
+                agg_fp += int(counts.get("fp", 0))
+                agg_fn += int(counts.get("fn", 0))
+                agg_docs += int(score["documents_evaluated"])
+                agg_prov += int(score.get("provenance_passes", 0))
+                for pdoc in score.get("per_document", []):
+                    if isinstance(pdoc.get("latency_s"), (int, float)):
+                        agg_latencies.append(float(pdoc["latency_s"]))
+
+        if non_empty_cats >= 2 and agg_docs > 0:
+            p_all = Decimal(agg_tp) / Decimal(agg_tp + agg_fp) if (agg_tp + agg_fp) else None
+            r_all = Decimal(agg_tp) / Decimal(agg_tp + agg_fn) if (agg_tp + agg_fn) else None
+            f1_all = (
+                (Decimal(2) * p_all * r_all / (p_all + r_all))
+                if p_all is not None and r_all is not None and (p_all + r_all)
+                else None
+            )
+            by_category["all_categories"] = {
+                "documents": agg_docs,
+                "precision": str(round(p_all, 4)) if p_all is not None else "NA",
+                "recall": str(round(r_all, 4)) if r_all is not None else "NA",
+                "f1": str(round(f1_all, 4)) if f1_all is not None else "NA",
+                "provenance_pass_rate": f"{agg_prov}/{agg_docs}",
+                "median_latency_s": (
+                    round(sorted(agg_latencies)[len(agg_latencies) // 2], 3)
+                    if agg_latencies
+                    else None
+                ),
             }
 
         tier_results.append(
@@ -349,7 +483,7 @@ def run_capstone_benchmark(
         "# Discussion\n\n"
         "- **Deterministic Divide integrity**: All emissions arithmetic and unit conversions execute solely in versioned Python code (`src/calculator/`), preventing in-model calculation drift.\n"
         "- **Provenance-gated HITL**: Items lacking complete citations, cradle-to-gate boundaries, or compatible unit bridges are automatically escalated for human review instead of silently coerced.\n"
-        "- **Spend-based vs. supplier-specific delta**: Comparing USEEIO spend baselines against supplier-specific EPD/PCF results illustrates materiality differences across construction materials and IT equipment.\n",
+        "- **Spend-based vs. supplier-specific delta**: Comparing USEEIO spend baselines against supplier-specific EPD/PCF results illustrates materiality differences across supplier product categories.\n",
         encoding="utf-8",
     )
 

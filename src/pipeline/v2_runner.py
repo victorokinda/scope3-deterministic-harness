@@ -18,7 +18,13 @@ from ..calculator.units import DECIMAL_PRECISION, UnitRegistry, convert_activity
 from ..exceptions import CalculatorError, calculation_error
 from ..extraction.client import StructuredExtractionClient, extract
 from ..extraction.profiles import ExtractionProfile
-from ..extraction.skills import ClimateSkill, load_skill, select_skill
+from ..extraction.skills import (
+    KNOWN_EPD_FAMILY_SKILLS,
+    ClimateSkill,
+    load_skill,
+    select_skill,
+    select_skill_by_id,
+)
 from ..ingestion.parsers import (
     LayoutBlock,
     LayoutTable,
@@ -239,7 +245,7 @@ class HeuristicOfflineClient:
                     "product_variant_id": "var-1",
                     "scenario_id": "scen-1",
                     "reported_method": "EN 15804+A2"
-                    if category == "construction_epd"
+                    if category != DocumentCategory.IT_EQUIPMENT_PCF.value
                     else "PCF cradle-to-gate",
                     "boundary_raw": "cradle_to_gate",
                     "citation_ids": ["cit-1"],
@@ -291,12 +297,12 @@ class HeuristicOfflineClient:
 def _resolve_skill(category: str, skill_path: Path | None) -> ClimateSkill:
     if skill_path is not None and skill_path.is_file():
         return load_skill(skill_path)
-    cat_enum = (
-        DocumentCategory.IT_EQUIPMENT_PCF
-        if category == "it_equipment_pcf"
-        else DocumentCategory.CONSTRUCTION_EPD
-    )
-    return select_skill(cat_enum)
+    cat_clean = (category or "").strip()
+    if cat_clean == DocumentCategory.IT_EQUIPMENT_PCF.value:
+        return select_skill(DocumentCategory.IT_EQUIPMENT_PCF)
+    if cat_clean in KNOWN_EPD_FAMILY_SKILLS:
+        return select_skill_by_id(cat_clean)
+    return select_skill(DocumentCategory.CONSTRUCTION_EPD)
 
 
 _BENIGN_UNCERTAINTY_CODES = frozenset(
