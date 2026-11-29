@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -152,6 +153,179 @@ def _render_parsed_preview(doc: dict[str, Any], *, key_prefix: str) -> None:
             )
 
 
+def _format_run_duration(started_at: str | None, finished_at: str | None) -> str:
+    """Format elapsed duration between ISO-8601 run timestamps."""
+    if not started_at or not finished_at:
+        return "—"
+    try:
+        start = datetime.fromisoformat(started_at)
+        end = datetime.fromisoformat(finished_at)
+        total_secs = max(0, int((end - start).total_seconds()))
+    except ValueError:
+        return "—"
+    mins, secs = divmod(total_secs, 60)
+    if mins >= 60:
+        hrs, mins = divmod(mins, 60)
+        return f"{hrs}h {mins}m {secs}s"
+    if mins > 0:
+        return f"{mins}m {secs}s"
+    return f"{secs}s"
+
+
+def _format_run_option(run: dict[str, Any]) -> str:
+    """Format a run selector option showing tier, model ID, and HITL/calculation counts."""
+    tier = run.get("model_tier") or "default"
+    model_id = run.get("model_id") or "unknown-model"
+    summary = run.get("summary") or {}
+    hitl = summary.get("hitl_flagged")
+    calc = summary.get("supplier_specific_calculated")
+    total = summary.get("items_total")
+    if hitl is not None and calc is not None and total is not None:
+        return f"{run['run_id']} — [{tier}] {model_id} ({hitl} HITL, {calc}/{total} calc)"
+    return f"{run['run_id']} — [{tier}] {model_id}"
+
+
+def _step_hitl_item(ext_ids: list[str], delta: int) -> None:
+    """Move the HITL review queue item selector backward or forward within bounds."""
+    if not ext_ids:
+        return
+    cur = st.session_state.get("hitl_item_select")
+    cur_idx = ext_ids.index(cur) if cur in ext_ids else 0
+    next_idx = max(0, min(len(ext_ids) - 1, cur_idx + delta))
+    st.session_state["hitl_item_select"] = ext_ids[next_idx]
+
+
+def _render_hitl_item_card(
+    db: HarnessDB,
+    *,
+    selected_run: str,
+    ext: dict[str, Any],
+    ext_ids: list[str],
+    current_idx: int,
+) -> None:
+    """Render the single-item HITL review card, override form, and bottom Prev/Next controls."""
+    item_id = ext.get("ledger_item_id") or ext["document_id"]
+    filename = ext["provenance"].get("document_filename", ext["document_id"])
+    skill_id = ext.get("skill_id") or ext["provenance"].get("skill_id") or "—"
+    ext_model = ext.get("model_id") or "—"
+    state = str(ext.get("triage_state") or ("AUTO_PASSED" if ext.get("passed") else "NEEDS_REVIEW"))
+    reasons_list = [str(r) for r in ext.get("reasons", [])]
+    is_bridge_block = state == "BLOCKED" and (
+        bool(ext.get("provenance_complete"))
+        or any("MISSING_UNIT_BRIDGE" in r for r in reasons_list)
+    )
+
+    with st.container(border=True):
+        st.markdown(f"**Item `{item_id}`** — Document `{filename}`")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            if ext.get("passed"):
+                st.badge(state, icon=":material/verified:", color="green")
+            elif state == "BLOCKED":
+                st.badge("BLOCKED", icon=":material/block:", color="red")
+            else:
+                st.badge(state, icon=":material/rate_review:", color="orange")
+            if is_bridge_block:
+                st.badge("Missing unit bridge", icon=":material/straighten:", color="violet")
+            st.caption(
+                f"Model: `{ext_model}` · Skill: `{skill_id}` · Extraction theta: `{ext.get('theta')}`"
+            )
+
+        for reason in reasons_list:
+            st.warning(reason, icon=":material/flag:")
+
+        with st.expander("Inspect extracted payload & provenance citations", expanded=False):
+            st.json({"payload": ext["payload"], "provenance": ext["provenance"]})
+
+        with st.form(f"hitl_form_{ext['extraction_id']}"):
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                reviewer = st.text_input(
+                    "Reviewer ID", value="analyst", key=f"rev_{ext['extraction_id']}"
+                )
+            with c2:
+                gwp_val_str = st.text_input(
+                    "Verified GWP factor value",
+                    value="",
+                    placeholder="e.g. 245.5",
+                    key=f"val_{ext['extraction_id']}",
+                )
+            with c3:
+                gwp_unit = st.text_input(
+                    "Canonical factor unit",
+                    value="kg_CO2e/kg",
+                    key=f"unit_{ext['extraction_id']}",
+                )
+            rationale = st.text_input(
+                "Decision rationale & page citation",
+                value="Verified directly from source EPD table",
+                key=f"rat_{ext['extraction_id']}",
+            )
+            with st.container(horizontal=True):
+                approve = st.form_submit_button(
+                    "Approve & calculate", type="primary", icon=":material/check:"
+                )
+                abstain = st.form_submit_button(
+                    "Abstain (keep spend baseline)", icon=":material/block:"
+                )
+
+            if approve:
+                try:
+                    val_dec = Decimal(gwp_val_str.strip())
+                except (InvalidOperation, ValueError):
+                    st.error("Enter a valid numeric GWP value before approving.")
+                else:
+                    out = apply_hitl_override_and_calculate(
+                        db,
+                        run_id=selected_run,
+                        ledger_item_id=str(ext["ledger_item_id"]),
+                        extraction_id=ext["extraction_id"],
+                        reviewer=reviewer.strip() or "analyst",
+                        action="approve",
+                        override_value=val_dec,
+                        override_unit=gwp_unit.strip(),
+                        rationale=rationale.strip(),
+                        reporting_year=int(st.session_state["reporting_year"]),
+                    )
+                    if out.get("calculated"):
+                        st.success(f"Approved & calculated: {out['total_t_co2e']} tCO2e")
+                    else:
+                        st.warning(out.get("error", "Saved review without calculation."))
+            elif abstain:
+                apply_hitl_override_and_calculate(
+                    db,
+                    run_id=selected_run,
+                    ledger_item_id=str(ext["ledger_item_id"]),
+                    extraction_id=ext["extraction_id"],
+                    reviewer=reviewer.strip() or "analyst",
+                    action="abstain",
+                    override_value=None,
+                    override_unit=None,
+                    rationale=rationale.strip(),
+                )
+                st.info("Abstention recorded in HITL audit log.")
+
+    with st.container(horizontal=True, horizontal_alignment="distribute"):
+        st.button(
+            "Previous",
+            icon=":material/arrow_back:",
+            disabled=current_idx <= 0,
+            help="Go to previous review item",
+            key="hitl_prev_btn_bottom",
+            on_click=_step_hitl_item,
+            args=(ext_ids, -1),
+        )
+        st.button(
+            "Next",
+            icon=":material/arrow_forward:",
+            icon_position="right",
+            disabled=current_idx >= len(ext_ids) - 1,
+            help="Go to next review item",
+            key="hitl_next_btn_bottom",
+            on_click=_step_hitl_item,
+            args=(ext_ids, 1),
+        )
+
+
 def _render_hitl_queue(db: HarnessDB, project_id: str) -> None:
     runs = db.list_runs(project_id)
     if not runs:
@@ -161,124 +335,170 @@ def _render_hitl_queue(db: HarnessDB, project_id: str) -> None:
         )
         return
 
+    runs_by_id = {r["run_id"]: r for r in runs}
     run_ids = [r["run_id"] for r in runs]
-    selected_run = st.selectbox("Select run to review", options=run_ids, key="hitl_run_select")
+
+    c_run, c_scope = st.columns([3.2, 1.8], vertical_alignment="bottom", gap="small")
+    with c_run:
+        selected_run = st.selectbox(
+            "Select run to review",
+            options=run_ids,
+            format_func=lambda rid: _format_run_option(runs_by_id[rid]),
+            key="hitl_run_select",
+        )
+    with c_scope:
+        scope = st.segmented_control(
+            "Queue scope",
+            options=["flagged", "all"],
+            format_func=lambda s: "Flagged for HITL" if s == "flagged" else "All items in run",
+            default="flagged",
+            key="hitl_scope_filter",
+        )
+
+    run_meta = runs_by_id[selected_run]
+    summary = run_meta.get("summary") or {}
+    telemetry = summary.get("llm_telemetry") or {}
+    tier = str(run_meta.get("model_tier") or "default")
+    mode = str(run_meta.get("mode") or "default")
+    status = str(run_meta.get("status") or "unknown")
+    model_id = str(run_meta.get("model_id") or "unknown")
+    provider = str(run_meta.get("model_provider") or "unknown")
+    items_total = summary.get("items_total", 0)
+    calc_count = summary.get("supplier_specific_calculated", 0)
+    hitl_count = summary.get("hitl_flagged", 0)
+    cost_raw = telemetry.get("total_cost_usd")
+    cost_display = f"${Decimal(str(cost_raw)):.4f}" if cost_raw is not None else "—"
+    duration_display = _format_run_duration(run_meta.get("started_at"), run_meta.get("finished_at"))
+
+    with st.container(border=True):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.markdown(f"**Model:** `{model_id}`")
+            st.badge(f"Tier: {tier}", icon=":material/layers:", color="blue")
+            st.badge(f"Mode: {mode}", icon=":material/science:", color="gray")
+            st.badge(
+                f"Status: {status}",
+                icon=":material/check_circle:",
+                color="green" if status == "completed" else "orange",
+            )
+            st.caption(f"Provider: `{provider}` · Run `{selected_run}`")
+        m1, m2, m3, m4 = st.columns(4)
+        with m1:
+            st.metric("Supplier-specific calculated", f"{calc_count}/{items_total}")
+        with m2:
+            st.metric("Flagged for HITL", f"{hitl_count}/{items_total}")
+        with m3:
+            st.metric("Total LLM cost", cost_display)
+        with m4:
+            st.metric("Run duration", duration_display)
+
     extractions = db.list_run_extractions(selected_run)
     flagged = [e for e in extractions if not e.get("passed")]
+    active_items = flagged if scope != "all" else extractions
 
-    if not flagged:
-        st.success(
-            "All extracted items in this run passed provenance judging with zero HITL escalations.",
-            icon=":material/verified:",
-        )
+    if not active_items:
+        if scope != "all" and extractions:
+            st.success(
+                "All extracted items in this run passed provenance judging with zero HITL escalations. "
+                "Switch Queue scope to 'All items in run' above to inspect passed items.",
+                icon=":material/verified:",
+            )
+        else:
+            st.info(
+                "No extracted items recorded for this run.",
+                icon=":material/info:",
+            )
         return
 
-    st.caption(f"{len(flagged)} item(s) require human review.")
-    for ext in flagged:
-        item_id = ext.get("ledger_item_id") or ext["document_id"]
-        with st.container(border=True):
-            st.markdown(
-                f"**Item `{item_id}`** — Document `{ext['provenance'].get('document_filename', ext['document_id'])}`"
+    ext_ids = [e["extraction_id"] for e in active_items]
+    ext_by_id = {e["extraction_id"]: e for e in active_items}
+    ext_labels = {
+        e["extraction_id"]: (
+            f"{e.get('ledger_item_id') or e['document_id']} — "
+            f"{e['provenance'].get('document_filename', e['document_id'])} "
+            f"[{e.get('triage_state') or ('AUTO_PASSED' if e.get('passed') else 'NEEDS_REVIEW')}]"
+        )
+        for e in active_items
+    }
+
+    if st.session_state.get("hitl_item_select") not in ext_ids:
+        st.session_state["hitl_item_select"] = ext_ids[0]
+    current_idx = ext_ids.index(st.session_state["hitl_item_select"])
+
+    c_prev, c_sel, c_next, c_mode = st.columns(
+        [0.75, 3.25, 0.75, 2.25], vertical_alignment="bottom", gap="small"
+    )
+    with c_prev:
+        st.button(
+            "Prev",
+            icon=":material/arrow_back:",
+            width="stretch",
+            disabled=current_idx <= 0,
+            help="Go to previous review item",
+            key="hitl_prev_btn",
+            on_click=_step_hitl_item,
+            args=(ext_ids, -1),
+        )
+    with c_sel:
+        chosen_ext_id = st.selectbox(
+            f"Item to review ({current_idx + 1} of {len(ext_ids)} — {len(flagged)}/{len(extractions)} flagged)",
+            options=ext_ids,
+            format_func=lambda x: ext_labels[x],
+            key="hitl_item_select",
+        )
+    with c_next:
+        st.button(
+            "Next",
+            icon=":material/arrow_forward:",
+            icon_position="right",
+            width="stretch",
+            disabled=current_idx >= len(ext_ids) - 1,
+            help="Go to next review item",
+            key="hitl_next_btn",
+            on_click=_step_hitl_item,
+            args=(ext_ids, 1),
+        )
+    with c_mode:
+        preview_layout = st.segmented_control(
+            "Source preview layout",
+            options=["compact", "pdf", "parsed"],
+            format_func=lambda m: {
+                "compact": "Review only",
+                "pdf": "PDF + review",
+                "parsed": "Parsed + review",
+            }[m],
+            default="compact",
+            key="hitl_preview_layout",
+        )
+
+    ext = ext_by_id[chosen_ext_id]
+    if preview_layout in ("pdf", "parsed"):
+        src_doc = db.get_document(ext["document_id"])
+        col_source, col_review = st.columns([2.6, 2.4])
+        with col_source:
+            if not src_doc:
+                st.warning("Source document record not found in SQLite.")
+            elif preview_layout == "pdf":
+                st.markdown("**In-browser PDF preview**")
+                _render_pdf_viewer(src_doc, key_prefix=f"hitl_{ext['extraction_id']}", height=620)
+            else:
+                st.markdown("**Parsed source text & tables**")
+                _render_parsed_preview(src_doc, key_prefix=f"hitl_{ext['extraction_id']}")
+        with col_review:
+            _render_hitl_item_card(
+                db,
+                selected_run=selected_run,
+                ext=ext,
+                ext_ids=ext_ids,
+                current_idx=current_idx,
             )
-            state = str(ext.get("triage_state") or "NEEDS_REVIEW")
-            reasons_list = [str(r) for r in ext.get("reasons", [])]
-            is_bridge_block = state == "BLOCKED" and (
-                bool(ext.get("provenance_complete"))
-                or any("MISSING_UNIT_BRIDGE" in r for r in reasons_list)
-            )
-            with st.container(horizontal=True, vertical_alignment="center"):
-                if state == "BLOCKED":
-                    st.badge("BLOCKED", icon=":material/block:", color="red")
-                else:
-                    st.badge(state, icon=":material/rate_review:", color="orange")
-                if is_bridge_block:
-                    st.badge("Missing unit bridge", icon=":material/straighten:", color="violet")
-                st.caption(f"Extraction theta: {ext.get('theta')}")
-            for reason in reasons_list:
-                st.warning(reason, icon=":material/flag:")
-
-            show_pdf = st.toggle(
-                "Show source PDF preview",
-                value=False,
-                key=f"hitl_show_pdf_{ext['extraction_id']}",
-            )
-            if show_pdf:
-                src_doc = db.get_document(ext["document_id"])
-                if src_doc:
-                    _render_pdf_viewer(
-                        src_doc, key_prefix=f"hitl_{ext['extraction_id']}", height=500
-                    )
-
-            with st.expander("Inspect extracted payload & provenance citations", expanded=False):
-                st.json({"payload": ext["payload"], "provenance": ext["provenance"]})
-
-            with st.form(f"hitl_form_{ext['extraction_id']}"):
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    reviewer = st.text_input(
-                        "Reviewer ID", value="analyst", key=f"rev_{ext['extraction_id']}"
-                    )
-                with c2:
-                    gwp_val_str = st.text_input(
-                        "Verified GWP factor value",
-                        value="",
-                        placeholder="e.g. 245.5",
-                        key=f"val_{ext['extraction_id']}",
-                    )
-                with c3:
-                    gwp_unit = st.text_input(
-                        "Canonical factor unit",
-                        value="kg_CO2e/kg",
-                        key=f"unit_{ext['extraction_id']}",
-                    )
-                rationale = st.text_input(
-                    "Decision rationale & page citation",
-                    value="Verified directly from source EPD table",
-                    key=f"rat_{ext['extraction_id']}",
-                )
-                with st.container(horizontal=True):
-                    approve = st.form_submit_button(
-                        "Approve & calculate", type="primary", icon=":material/check:"
-                    )
-                    abstain = st.form_submit_button(
-                        "Abstain (keep spend baseline)", icon=":material/block:"
-                    )
-
-                if approve:
-                    try:
-                        val_dec = Decimal(gwp_val_str.strip())
-                    except (InvalidOperation, ValueError):
-                        st.error("Enter a valid numeric GWP value before approving.")
-                    else:
-                        out = apply_hitl_override_and_calculate(
-                            db,
-                            run_id=selected_run,
-                            ledger_item_id=str(ext["ledger_item_id"]),
-                            extraction_id=ext["extraction_id"],
-                            reviewer=reviewer.strip() or "analyst",
-                            action="approve",
-                            override_value=val_dec,
-                            override_unit=gwp_unit.strip(),
-                            rationale=rationale.strip(),
-                            reporting_year=int(st.session_state["reporting_year"]),
-                        )
-                        if out.get("calculated"):
-                            st.success(f"Approved & calculated: {out['total_t_co2e']} tCO2e")
-                        else:
-                            st.warning(out.get("error", "Saved review without calculation."))
-                elif abstain:
-                    apply_hitl_override_and_calculate(
-                        db,
-                        run_id=selected_run,
-                        ledger_item_id=str(ext["ledger_item_id"]),
-                        extraction_id=ext["extraction_id"],
-                        reviewer=reviewer.strip() or "analyst",
-                        action="abstain",
-                        override_value=None,
-                        override_unit=None,
-                        rationale=rationale.strip(),
-                    )
-                    st.info("Abstention recorded in HITL audit log.")
+    else:
+        _render_hitl_item_card(
+            db,
+            selected_run=selected_run,
+            ext=ext,
+            ext_ids=ext_ids,
+            current_idx=current_idx,
+        )
 
 
 def _step_gt_document(doc_ids: list[str], delta: int) -> None:

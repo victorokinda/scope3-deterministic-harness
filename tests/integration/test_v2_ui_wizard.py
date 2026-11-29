@@ -125,3 +125,104 @@ def test_capstone_output_dir_configurable_in_tab1_and_previewed_in_tab6(tmp_path
     markdowns = " ".join(m.value for m in at.markdown)
     assert "Capstone report artifacts" in markdowns
     assert "Custom capstone method text." in markdowns
+
+
+def test_hitl_queue_shows_run_model_details_and_prev_next_navigation(tmp_path: Path) -> None:
+    import pymupdf
+
+    db_path = tmp_path / "hitl_nav_test.db"
+    db = HarnessDB(db_path)
+
+    doc_ids: list[str] = []
+    for idx in (1, 2, 3):
+        pdf_path = tmp_path / f"hitl_doc_{idx}.pdf"
+        pdf_doc = pymupdf.open()
+        page = pdf_doc.new_page()
+        page.insert_text((72, 72), f"EPD {idx}\nDeclared unit: 1 kg\nGWP-total: {idx}.5 kg CO2e")
+        pdf_doc.save(pdf_path)
+        pdf_doc.close()
+        ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+        doc_ids.append(ing.document_id)
+
+    run_id = db.create_run(
+        project_id="default",
+        mode="capstone",
+        model_tier="frontier",
+        model_provider="openai-compatible",
+        model_id="google/gemini-4-argon:floor",
+    )
+    ext_ids: list[str] = []
+    for idx, doc_id in enumerate(doc_ids, start=1):
+        ext_id = db.save_extraction(
+            run_id=run_id,
+            document_id=doc_id,
+            ledger_item_id=f"V4-000{idx}",
+            skill_id="chemical",
+            skill_sha256="a" * 64,
+            model_id="google/gemini-4-argon:floor",
+            payload={},
+            provenance={"document_filename": f"hitl_doc_{idx}.pdf", "skill_id": "chemical"},
+        )
+        passed = idx == 3
+        db.save_judgement(
+            run_id=run_id,
+            extraction_id=ext_id,
+            passed=passed,
+            triage_state="AUTO_PASSED" if passed else "NEEDS_REVIEW",
+            theta="0.95" if passed else "0.60",
+            provenance_complete=passed,
+            reasons=[] if passed else [f"Flagged item {idx}"],
+        )
+        ext_ids.append(ext_id)
+
+    db.finish_run(
+        run_id,
+        status="completed",
+        summary={
+            "items_total": 3,
+            "supplier_specific_calculated": 1,
+            "hitl_flagged": 2,
+            "llm_telemetry": {"total_cost_usd": "0.1234"},
+        },
+    )
+
+    app_path = Path("src/ui/app.py").resolve()
+    at = AppTest.from_file(str(app_path), default_timeout=15)
+    at.session_state["db_path"] = str(db_path)
+    at.session_state["tab5_view_switch"] = "hitl"
+    at.run()
+    assert not at.exception
+
+    # Run details & model displayed
+    markdowns = " ".join(m.value for m in at.markdown)
+    assert "google/gemini-4-argon:floor" in markdowns
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["Supplier-specific calculated"] == "1/3"
+    assert metrics["Flagged for HITL"] == "2/3"
+    assert metrics["Total LLM cost"] == "$0.1234"
+
+    # Default scope shows the 2 flagged items with Prev/Next navigation
+    assert at.session_state["hitl_item_select"] == ext_ids[0]
+    assert at.button(key="hitl_prev_btn").disabled is True
+    assert at.button(key="hitl_next_btn").disabled is False
+
+    at.button(key="hitl_next_btn").click().run()
+    assert not at.exception
+    assert at.session_state["hitl_item_select"] == ext_ids[1]
+    assert at.button(key="hitl_prev_btn").disabled is False
+    assert at.button(key="hitl_next_btn").disabled is True
+    assert at.button(key="hitl_next_btn_bottom").disabled is True
+
+    at.button(key="hitl_prev_btn_bottom").click().run()
+    assert not at.exception
+    assert at.session_state["hitl_item_select"] == ext_ids[0]
+    assert at.button(key="hitl_prev_btn_bottom").disabled is True
+
+    # Switching queue scope to 'all' exposes all 3 items (including AUTO_PASSED)
+    at.session_state["hitl_scope_filter"] = "all"
+    at.run()
+    assert not at.exception
+    all_opts = at.selectbox(key="hitl_item_select").options
+    assert len(all_opts) == 3
+    assert "V4-0001" in all_opts[0] and "NEEDS_REVIEW" in all_opts[0]
+    assert "V4-0003" in all_opts[2] and "AUTO_PASSED" in all_opts[2]
