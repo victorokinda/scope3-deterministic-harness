@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -1659,6 +1660,7 @@ def _extract_and_judge_item(
     theta_str = "0.0"
     triage_state = "NEEDS_REVIEW"
     attempt_usages: list[dict[str, Any]] = []
+    kie_t0 = time.perf_counter()
 
     for attempt in range(1, max(config.max_repair_attempts, 1) + 1):
         try:
@@ -1721,6 +1723,8 @@ def _extract_and_judge_item(
             break
         repair_instruction = f"Repair issues: {'; '.join(reasons[:3])}. {hint_parts[0]}"
 
+    latency_s = round(time.perf_counter() - kie_t0, 3)
+
     return {
         "item": item,
         "doc_row": doc_row,
@@ -1728,6 +1732,7 @@ def _extract_and_judge_item(
         "resolved_category": category,
         "category_routing_meta": category_routing_meta,
         "attempt_usages": attempt_usages,
+        "latency_s": latency_s,
         "extraction_result": extraction_result,
         "judge_passed": judge_passed,
         "prov_complete": prov_complete,
@@ -2154,6 +2159,7 @@ def run_v2_pipeline(
                 "skill_sha256": skill.sha256,
                 "chart_findings": doc_row.get("chart_findings", []),
                 "llm_usage": item_usages,
+                "latency_s": float(result.get("latency_s") or 0.0),
                 **cat_routing_meta,
             },
         )

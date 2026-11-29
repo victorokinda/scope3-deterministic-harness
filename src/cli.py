@@ -19,7 +19,11 @@ from .config import (
     resolve_model_for_role,
     test_provider_connection,
 )
-from .evaluation.modes import evaluate_skill_against_ground_truth, run_capstone_benchmark
+from .evaluation.modes import (
+    evaluate_skill_against_ground_truth,
+    generate_capstone_report_from_runs,
+    run_capstone_benchmark,
+)
 from .evaluation.pcfbench import DEFAULT_PCFBENCH_DIR, fetch_pcfbench_task7
 from .evaluation.pcfbench_cv import build_hybrid_split, evaluate_pcfbench_split
 from .extraction.skills import archive_and_update_skill, rollback_skill
@@ -279,6 +283,32 @@ def capstone_cmd(
         enable_chart_vlm=enable_chart_vlm,
         enable_decision_router=enable_decision_router,
         on_event=lambda msg, pct, _stg: typer.echo(f"[{pct*100:5.1f}%] {msg}"),
+    )
+    typer.echo(json.dumps(result["artifacts"], indent=2))
+
+
+@app.command("capstone-report")
+def capstone_report_cmd(
+    run_ids: Annotated[
+        list[str],
+        typer.Option(
+            "--run-id",
+            help="Explicit run ID(s) to include in the report (repeatable; never aggregates unselected runs).",
+        ),
+    ],
+    output_dir: Annotated[
+        Path, typer.Option("--output-dir", help="Directory for Capstone artifacts.")
+    ] = Path("data/capstone_exports"),
+    db_path: Annotated[Path, typer.Option("--db", help="SQLite DB path.")] = DEFAULT_DB_PATH,
+    project_id: Annotated[str, typer.Option("--project", help="Project ID.")] = "default",
+) -> None:
+    """Regenerate enriched Capstone report artifacts & PNG charts strictly for specific SQLite run ID(s) (zero LLM calls)."""
+    db = HarnessDB(db_path)
+    result = generate_capstone_report_from_runs(
+        db,
+        run_ids=run_ids,
+        output_dir=output_dir,
+        project_id=project_id,
     )
     typer.echo(json.dumps(result["artifacts"], indent=2))
 

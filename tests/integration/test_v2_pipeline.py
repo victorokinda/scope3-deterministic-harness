@@ -1657,3 +1657,120 @@ def test_step2_generalizable_fixes_units_modules_reasoning_and_vlm_tables(tmp_pa
     # Calling again is a cached no-op (zero duplicate VLM calls)
     enrich_cached_document_with_vlm(enriched, db, table_transcriber=_fake_transcriber)
     assert called["count"] == 1
+
+
+def test_step5_run_scoped_capstone_report_figures_and_no_cross_run_aggregation(
+    tmp_path: Path,
+) -> None:
+    import csv as _csv
+
+    import pymupdf
+    from src.evaluation.modes import generate_capstone_report_from_runs
+
+    db = HarnessDB(tmp_path / "run_scoped.db")
+    pdf_path = tmp_path / "epd_scoped.pdf"
+    pdf_doc = pymupdf.open()
+    pg = pdf_doc.new_page()
+    pg.insert_text(
+        (72, 72),
+        "Environmental Product Declaration\nTartaric Acid\nDeclared unit: 1 kg\nLifecycle Module A1-A3 GWP-total: 5.48 kg CO2e/kg",
+    )
+    pdf_doc.save(pdf_path)
+    pdf_doc.close()
+
+    ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+    db.update_document_category(ing.document_id, "chemical")
+    db.upsert_ground_truth(
+        document_id=ing.document_id,
+        annotator="pcfbench",
+        category="chemical",
+        expected={"gwp_value": "5.48", "gwp_unit": "kg_CO2e/kg"},
+    )
+    lcsv = tmp_path / "ledger.csv"
+    lcsv.write_text(
+        "item_id,description,supplier,purchase_date,quantity,unit,unit_price,total_price,currency,eeio_sector,linked_document_id\n"
+        f"SC-001,Tartaric Acid retarder,Bioking,2026-03-01,1000,kg,4.00,4000.00,USD,USEEIO-325199,{ing.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(lcsv).items)
+
+    # Execute TWO separate benchmarks in the same DB (Run A and Run B)
+    run_a = run_capstone_benchmark(
+        db,
+        tiers=[
+            {
+                "tier": "frontier",
+                "provider": "offline",
+                "model_id": "offline-run-a",
+                "model_version": "1.0",
+            }
+        ],
+        output_dir=tmp_path / "out_a",
+        enable_chart_vlm=False,
+        enable_decision_router=False,
+    )
+    run_b = run_capstone_benchmark(
+        db,
+        tiers=[
+            {
+                "tier": "mid",
+                "provider": "offline",
+                "model_id": "offline-run-b",
+                "model_version": "1.0",
+            }
+        ],
+        output_dir=tmp_path / "out_b",
+        enable_chart_vlm=False,
+        enable_decision_router=False,
+    )
+    rid_a = run_a["run_ids"][0]
+    rid_b = run_b["run_ids"][0]
+    assert rid_a != rid_b
+
+    # Verify Run B report strictly contains ONLY Run B (never aggregates Run A!)
+    assert run_b["run_ids"] == [rid_b]
+    assert len(run_b["tiers"]) == 1
+    assert run_b["tiers"][0]["model_id"] == "offline-run-b"
+
+    # Regenerate report strictly for Run A alone and verify zero Run B contamination
+    regen_dir = tmp_path / "regen_a"
+    regen = generate_capstone_report_from_runs(db, run_ids=[rid_a], output_dir=regen_dir)
+    assert regen["run_ids"] == [rid_a]
+    assert len(regen["tiers"]) == 1
+    assert regen["tiers"][0]["run_id"] == rid_a
+
+    # Verify all enriched CSVs, Markdown reports, and 4 high-DPI PNG figures exist
+    for expected_file in (
+        "method.md",
+        "results.md",
+        "discussion.md",
+        "capstone_metrics.csv",
+        "capstone_tier_summary.csv",
+        "capstone_per_document.csv",
+        "capstone_summary.json",
+    ):
+        assert (regen_dir / expected_file).is_file(), f"Missing {expected_file}"
+
+    for png_name in (
+        "tier_cost_accuracy_pareto.png",
+        "category_tier_f1_heatmap.png",
+        "matched_scope_ghg_materiality.png",
+        "hitl_failure_taxonomy.png",
+    ):
+        png_path = regen_dir / "figures" / png_name
+        assert png_path.is_file(), f"Missing figure {png_name}"
+        assert png_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    # Confirm Run B's ID never leaks into Run A's regenerated report
+    assert rid_b not in (regen_dir / "results.md").read_text(encoding="utf-8")
+    assert rid_a in (regen_dir / "results.md").read_text(encoding="utf-8")
+    with (regen_dir / "capstone_tier_summary.csv").open(encoding="utf-8") as fh:
+        tier_rows = list(_csv.DictReader(fh))
+    assert len(tier_rows) == 1
+    assert tier_rows[0]["run_id"] == rid_a
+    # Matched-scope GHG check: 1000 kg * 5.48 kg_CO2e/kg = 5.48 tCO2e vs $4000 * 1.280 = 5.12 tCO2e
+    assert Decimal(tier_rows[0]["matched_supplier_t_co2e"]) == Decimal("5.4800")
+    assert Decimal(tier_rows[0]["matched_spend_t_co2e"]) == Decimal("5.1200")
+    # Per-doc latency persisted by v2_runner
+    exts_a = db.list_run_extractions(rid_a)
+    assert "latency_s" in exts_a[0]["provenance"]

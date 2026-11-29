@@ -226,3 +226,64 @@ def test_hitl_queue_shows_run_model_details_and_prev_next_navigation(tmp_path: P
     assert len(all_opts) == 3
     assert "V4-0001" in all_opts[0] and "NEEDS_REVIEW" in all_opts[0]
     assert "V4-0003" in all_opts[2] and "AUTO_PASSED" in all_opts[2]
+
+
+def test_tab6_run_scoped_capstone_report_regeneration(tmp_path: Path) -> None:
+    import pymupdf
+    from src.ingestion.flexible_ledger import load_flexible_ledger
+    from src.pipeline.v2_runner import RunConfig, run_v2_pipeline
+
+    db_path = tmp_path / "tab6_regen.db"
+    db = HarnessDB(db_path)
+    pdf_path = tmp_path / "tab6_epd.pdf"
+    doc = pymupdf.open()
+    pg = doc.new_page()
+    pg.insert_text(
+        (72, 72),
+        "Environmental Product Declaration\nTartaric Acid\nDeclared unit: 1 kg\nLifecycle Module A1-A3 GWP-total: 5.48 kg CO2e/kg",
+    )
+    doc.save(pdf_path)
+    doc.close()
+
+    ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+    db.update_document_category(ing.document_id, "chemical")
+    db.upsert_ground_truth(
+        document_id=ing.document_id,
+        annotator="pcfbench",
+        category="chemical",
+        expected={"gwp_value": "5.48", "gwp_unit": "kg_CO2e/kg"},
+    )
+    lcsv = tmp_path / "ledger.csv"
+    lcsv.write_text(
+        "item_id,description,supplier,purchase_date,quantity,unit,unit_price,total_price,currency,eeio_sector,linked_document_id\n"
+        f"T6-001,Tartaric Acid,Bioking,2026-03-01,500,kg,4.00,2000.00,USD,USEEIO-325199,{ing.document_id}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(lcsv).items)
+    run_res = run_v2_pipeline(
+        db,
+        RunConfig(
+            project_id="default",
+            mode="capstone",
+            model_tier="mid",
+            model_provider="offline",
+            model_id="offline-tab6",
+            enable_chart_vlm=False,
+            enable_decision_router=False,
+        ),
+    )
+
+    out_dir = tmp_path / "tab6_cap_out"
+    app_path = Path("src/ui/app.py").resolve()
+    at = AppTest.from_file(str(app_path), default_timeout=15)
+    at.session_state["db_path"] = str(db_path)
+    at.session_state["capstone_output_dir"] = str(out_dir)
+    at.run()
+    assert not at.exception
+
+    at.button(key="tab6_regen_capstone_btn").click().run()
+    assert not at.exception
+    assert (out_dir / "results.md").is_file()
+    assert (out_dir / "capstone_tier_summary.csv").is_file()
+    assert (out_dir / "figures" / "tier_cost_accuracy_pareto.png").is_file()
+    assert run_res["run_id"] in (out_dir / "results.md").read_text(encoding="utf-8")
