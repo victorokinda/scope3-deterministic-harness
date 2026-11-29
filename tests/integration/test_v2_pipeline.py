@@ -1593,6 +1593,10 @@ def test_step2_generalizable_fixes_units_modules_reasoning_and_vlm_tables(tmp_pa
     # 4. OpenRouter reasoning-effort cap prevents reasoning-token starvation on thinking models
     ds_body = _build_openrouter_extra_body("deepseek/deepseek-v4.1-flash-1017:floor", None)
     assert ds_body == {"usage": {"include": True}, "reasoning": {"effort": "low"}}
+    qwen_body = _build_openrouter_extra_body("qwen/qwen3.5-flash-02-23:floor", None)
+    assert qwen_body == {"usage": {"include": True}, "reasoning": {"effort": "low"}}
+    gpt5_body = _build_openrouter_extra_body("openai/gpt-5-nano:floor", None)
+    assert gpt5_body == {"usage": {"include": True}, "reasoning": {"effort": "low"}}
     gem_body = _build_openrouter_extra_body("google/gemini-4-argon:floor", None)
     assert gem_body == {"usage": {"include": True}}
     explicit_body = _build_openrouter_extra_body("google/gemini-4-argon:floor", "medium")

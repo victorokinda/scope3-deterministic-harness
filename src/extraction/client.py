@@ -63,7 +63,7 @@ def _is_openrouter_endpoint(endpoint: str | None) -> bool:
 def _is_reasoning_model_id(model_id: str | None) -> bool:
     """Identify OpenRouter models that emit reasoning tokens by default and need an effort cap for KIE."""
     mid = (model_id or "").casefold()
-    return any(tok in mid for tok in ("deepseek", "qwen3", "thinking", "-r1", "/r1", "qwq"))
+    return any(tok in mid for tok in ("deepseek", "qwen3", "gpt-5", "thinking", "-r1", "/r1", "qwq"))
 
 
 def _build_openrouter_extra_body(
