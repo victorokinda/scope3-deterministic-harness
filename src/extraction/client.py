@@ -60,6 +60,25 @@ def _is_openrouter_endpoint(endpoint: str | None) -> bool:
     return bool(endpoint and "openrouter.ai" in endpoint.casefold())
 
 
+def _is_reasoning_model_id(model_id: str | None) -> bool:
+    """Identify OpenRouter models that emit reasoning tokens by default and need an effort cap for KIE."""
+    mid = (model_id or "").casefold()
+    return any(tok in mid for tok in ("deepseek", "qwen3", "thinking", "-r1", "/r1", "qwq"))
+
+
+def _build_openrouter_extra_body(
+    model_id: str | None,
+    reasoning_effort: str | None,
+) -> dict[str, Any]:
+    """Build OpenRouter extra_body with usage telemetry and a bounded reasoning effort for structured KIE."""
+    body: dict[str, Any] = {"usage": {"include": True}}
+    if reasoning_effort is not None:
+        body["reasoning"] = {"effort": reasoning_effort}
+    elif _is_reasoning_model_id(model_id):
+        body["reasoning"] = {"effort": "low"}
+    return body
+
+
 def extract_usage_from_completion(completion: Any, *, model_id: str | None = None) -> dict[str, Any]:
     """Normalize prompt/completion/cache/cost telemetry across OpenRouter, OpenAI, and Anthropic."""
     usage_obj = getattr(completion, "usage", None)
@@ -220,6 +239,7 @@ class InstructorOpenAIClient:
         inference_options: dict[str, Any] = {
             "model": self.config.model_id,
             "temperature": 0,
+            "max_tokens": 8192,
             "max_retries": 2,
             "strict": False,
             "response_model": ExtractionPayload,
@@ -232,13 +252,15 @@ class InstructorOpenAIClient:
         )
         if self.config.seed is not None and not is_gemini_compat:
             inference_options["seed"] = self.config.seed
-        if self.config.reasoning_effort is not None:
-            inference_options["reasoning_effort"] = self.config.reasoning_effort
         if is_openrouter:
-            inference_options["extra_body"] = {"usage": {"include": True}}
+            inference_options["extra_body"] = _build_openrouter_extra_body(
+                self.config.model_id, self.config.reasoning_effort
+            )
+        elif self.config.reasoning_effort is not None:
+            inference_options["reasoning_effort"] = self.config.reasoning_effort
 
-        # Gracefully strip optional parameters (cache_control / extra_body / reasoning_effort / seed) if rejected
-        for _ in range(4):
+        # Gracefully strip optional parameters (cache_control / reasoning / extra_body / seed) if rejected
+        for _ in range(5):
             try:
                 response, completion = self.client.chat.completions.create_with_completion(
                     **inference_options
@@ -262,7 +284,21 @@ class InstructorOpenAIClient:
                         system_prompt, request, use_cache_control=False
                     )
                     stripped = True
-                if "extra_body" in inference_options and "usage" in err_lower:
+                extra_body = inference_options.get("extra_body")
+                if isinstance(extra_body, dict) and "reasoning" in extra_body and (
+                    "reasoning" in err_lower
+                    or "thinking" in err_lower
+                    or "effort" in err_lower
+                    or "unrecognized" in err_lower
+                    or "unknown parameter" in err_lower
+                ):
+                    new_extra = {k: v for k, v in extra_body.items() if k != "reasoning"}
+                    if new_extra:
+                        inference_options["extra_body"] = new_extra
+                    else:
+                        inference_options.pop("extra_body", None)
+                    stripped = True
+                elif "extra_body" in inference_options and "usage" in err_lower:
                     inference_options.pop("extra_body", None)
                     stripped = True
                 if "reasoning_effort" in inference_options and (

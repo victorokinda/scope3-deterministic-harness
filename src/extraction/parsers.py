@@ -26,14 +26,17 @@ from .skills import ClimateSkill
 
 _RELEVANT_PAGE_RE = re.compile(
     r"\b(gwp|co2|climate\s*change|global\s*warming|declared\s*unit|functional\s*unit|"
-    r"unità\s*dichiarata|unidad\s*declarada|impatti\s*ambientali|"
+    r"unità\s*dichiarata|unidad\s*declarada|impatti\s*ambientali|potenziali\s*impatti|"
+    r"cambiamento\s*climatico|riscaldamento\s*globale|impact\s*category\s*indicators|"
+    r"environmental\s*performance\s*indicators|"
     r"a1[\s\-–—]*a3|upstream|core\s*process|lca\s*results|environmental\s*impact|"
     r"density|grammage|conversion\s*factor|mass\s*per|kg\s*co2)\b",
     re.IGNORECASE,
 )
 _GWP_PAGE_RE = re.compile(
-    r"(gwp|global\s*warming|climate\s*change|potenziali\s*impatti|calentamiento\s*global|"
-    r"kg\s*co\s*2|co2\s*eq|co₂\s*eq|a1[\s\-–—]*a3)",
+    r"(gwp|global\s*warming|climate\s*change|potenziali\s*impatti|cambiamento\s*climatico|"
+    r"riscaldamento\s*globale|calentamiento\s*global|impact\s*category\s*indicators|"
+    r"environmental\s*performance\s*indicators|kg\s*co\s*2|co2\s*eq|co₂\s*eq|a1[\s\-–—]*a3)",
     re.IGNORECASE,
 )
 _UNIT_SPEC_RE = re.compile(

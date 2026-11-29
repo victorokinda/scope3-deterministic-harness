@@ -1533,3 +1533,123 @@ def test_v4_capstone_multicategory_disaggregation_and_kg_normalization(tmp_path:
         "metal_mineral_plastic_glass",
         "all_categories",
     }
+
+
+def test_step2_generalizable_fixes_units_modules_reasoning_and_vlm_tables(tmp_path: Path) -> None:
+    import pymupdf
+    from src.calculator.units import map_unit
+    from src.evaluation.pcfbench_cv import _aggregate_indicator_claims, _classify_module_text
+    from src.extraction.client import _build_openrouter_extra_body
+    from src.extraction.parsers import _select_relevant_pages
+    from src.ingestion.parsers import LayoutTable, TableCell
+    from src.ingestion.pipeline import enrich_cached_document_with_vlm
+    from src.pipeline.v2_runner import _classify_v2_module, parsed_document_from_db
+
+    # 1. Subscript-reordered CO2e PDF extraction artifacts map cleanly
+    assert map_unit("kg CO eq 2").canonical == "kg_CO2e"
+    assert map_unit("kg CO eq. 2").canonical == "kg_CO2e"
+    assert map_unit("kg CO₂ eq").canonical == "kg_CO2e"
+    assert map_unit("g CO eq 2").canonical == "g_CO2e"
+    assert map_unit("t CO eq 2").canonical == "metric_ton_CO2e"
+
+    # 2. Explicit EN 15804 module tokens take priority over generic 'core'/'upstream'
+    assert _classify_module_text("Upstream A1") == "A1"
+    assert _classify_module_text("Core A2") == "A2"
+    assert _classify_module_text("Core A3") == "A3"
+    assert _classify_v2_module("Core A2") == "A2"
+    assert _classify_v2_module("Core A3") == "A3"
+
+    # 3. Universal distinct-subcolumn summation on same page & variant (non-food EPD)
+    class _FakeClaim:
+        def __init__(self, mod_raw: str, mod_canon: str, val: str, var_id: str = "v1") -> None:
+            self.module_raw = mod_raw
+            self.module_canonical = mod_canon
+            self.value = Decimal(val)
+            self.product_variant_id = var_id
+            self.citation_ids = ("c1",)
+
+    sub_claims = [
+        _FakeClaim("A1 (Raw material production)", "A1", "0.303"),
+        _FakeClaim("A1 (Auxiliary materials)", "A1", "0.0126"),
+        _FakeClaim("A1 (Packaging production)", "A1", "0.00702"),
+        _FakeClaim("A2 (Raw material transport)", "A2", "0.0413"),
+        _FakeClaim("A2 (Packaging transport)", "A2", "0.000114"),
+        _FakeClaim("A3 (Production)", "A3", "0.763"),
+        # Second variant on same page must NOT be summed into v1
+        _FakeClaim("A1 (Variant 2 raw)", "A1", "9.999", var_id="v2"),
+    ]
+    agg = _aggregate_indicator_claims(sub_claims, allow_multi_subcolumn=True)
+    assert agg is not None
+    expected_sum = (
+        Decimal("0.303")
+        + Decimal("0.0126")
+        + Decimal("0.00702")
+        + Decimal("0.0413")
+        + Decimal("0.000114")
+        + Decimal("0.763")
+    )
+    assert agg[0] == expected_sum
+
+    # 4. OpenRouter reasoning-effort cap prevents reasoning-token starvation on thinking models
+    ds_body = _build_openrouter_extra_body("deepseek/deepseek-v4.1-flash-1017:floor", None)
+    assert ds_body == {"usage": {"include": True}, "reasoning": {"effort": "low"}}
+    gem_body = _build_openrouter_extra_body("google/gemini-4-argon:floor", None)
+    assert gem_body == {"usage": {"include": True}}
+    explicit_body = _build_openrouter_extra_body("google/gemini-4-argon:floor", "medium")
+    assert explicit_body == {"usage": {"include": True}, "reasoning": {"effort": "medium"}}
+
+    # 5. Raster-table EPD triggers transcribe_image_tables_with_vlm inside enrich_cached_document_with_vlm
+    pdf_path = tmp_path / "raster_table_epd.pdf"
+    pdf_doc = pymupdf.open()
+    for pno in range(1, 9):
+        pg = pdf_doc.new_page()
+        if pno == 1:
+            pg.insert_text((72, 72), "Environmental Product Declaration\nAluminium Billet")
+        elif pno == 2:
+            pg.insert_text((72, 72), "Declared unit: 1 kg of finished aluminium billet")
+        elif pno == 6:
+            pg.insert_text((72, 72), "Results of the environmental performance indicators")
+        else:
+            pg.insert_text((72, 72), f"General background page {pno}")
+    pdf_doc.save(pdf_path)
+    pdf_doc.close()
+
+    db = HarnessDB(tmp_path / "vlm_table_test.db")
+    ing = ingest_file_to_db(pdf_path, db, parser_choice="pymupdf")
+    db.update_document_category(ing.document_id, "metal_mineral_plastic_glass")
+    doc_row = db.get_document(ing.document_id)
+    assert doc_row is not None
+
+    called = {"count": 0}
+
+    def _fake_transcriber(_path: Path, _parsed: object) -> tuple[LayoutTable, ...]:
+        called["count"] += 1
+        return (
+            LayoutTable(
+                table_id="vlm-p6-t1",
+                page_number=6,
+                header_rows=(("Indicator", "Unit", "A1-A3"),),
+                cells=(
+                    TableCell("vlm-p6-t1-r0-c0", "Indicator", 0, 0),
+                    TableCell("vlm-p6-t1-r0-c1", "Unit", 0, 1),
+                    TableCell("vlm-p6-t1-r0-c2", "A1-A3", 0, 2),
+                    TableCell("vlm-p6-t1-r1-c0", "GWP-fossil", 1, 0),
+                    TableCell("vlm-p6-t1-r1-c1", "kg CO2 eq", 1, 1),
+                    TableCell("vlm-p6-t1-r1-c2", "15.0", 1, 2),
+                ),
+            ),
+        )
+
+    enriched = enrich_cached_document_with_vlm(doc_row, db, table_transcriber=_fake_transcriber)
+    assert called["count"] == 1
+    assert enriched["provenance"]["vision_table_vlm_enriched"] is True
+    assert enriched["provenance"]["vision_table_pages"] == [6]
+    assert enriched["provenance"]["vision_table_count"] == 1
+
+    # Verify page 6 is now unconditionally retained by _select_relevant_pages
+    kept_pages = _select_relevant_pages(parsed_document_from_db(enriched))
+    assert 6 in kept_pages
+
+    # Calling again is a cached no-op (zero duplicate VLM calls)
+    enrich_cached_document_with_vlm(enriched, db, table_transcriber=_fake_transcriber)
+    assert called["count"] == 1

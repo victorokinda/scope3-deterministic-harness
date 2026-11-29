@@ -64,7 +64,7 @@ def _extract_normalized_comparable_fields(
             ext,
             prefer_indicator=_preferred_indicator_for_skill(skill),
             fallback_declared_unit="kg",
-            allow_multi_subcolumn=is_food,
+            allow_multi_subcolumn=True,
             prefer_total_if_high_biogenic=is_food,
         )
         if norm_val is not None:

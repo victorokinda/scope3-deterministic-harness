@@ -1,5 +1,6 @@
 """Versioned offline unit registry; Decimal is authoritative for arithmetic."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
@@ -129,18 +130,33 @@ ALIASES: dict[str, str] = {
     "g co2e": "g_CO2e",
     "g co2 eq": "g_CO2e",
     "g co2 eq.": "g_CO2e",
+    "g co eq 2": "g_CO2e",
+    "g co eq. 2": "g_CO2e",
     "g_CO2e": "g_CO2e",
     "kg_co2e": "kg_CO2e",
     "kg CO2e": "kg_CO2e",
     "kg co2e": "kg_CO2e",
     "kg co2 eq": "kg_CO2e",
     "kg co2 eq.": "kg_CO2e",
+    "kg co2-eq": "kg_CO2e",
+    "kg co2-eq.": "kg_CO2e",
+    "kg co₂ eq": "kg_CO2e",
+    "kg co₂ eq.": "kg_CO2e",
+    "kg co eq 2": "kg_CO2e",
+    "kg co eq. 2": "kg_CO2e",
     "metric_ton_co2e": "metric_ton_CO2e",
     "t CO2e": "metric_ton_CO2e",
     "t co2e": "metric_ton_CO2e",
     "t co2 eq": "metric_ton_CO2e",
     "t co2 eq.": "metric_ton_CO2e",
+    "t co eq 2": "metric_ton_CO2e",
+    "t co eq. 2": "metric_ton_CO2e",
 }
+
+_CO2E_VARIANT_RE = re.compile(
+    r"^(kg|g|t|tonne|tonnes|metric[\s_]+ton)\s*co(?:2|₂)?[\s\-]*(?:eq\.?|equiv\.?|equivalent|e)\s*(?:2|₂)?$",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -151,8 +167,18 @@ class MappedUnit:
 
 
 def map_unit(raw: str) -> MappedUnit:
-    key = raw.strip()
+    key = " ".join(raw.strip().split())
     canonical = ALIASES.get(key, ALIASES.get(key.casefold()))
+    if canonical is None:
+        m = _CO2E_VARIANT_RE.match(key)
+        if m:
+            prefix = m.group(1).casefold()
+            if prefix == "kg":
+                canonical = "kg_CO2e"
+            elif prefix == "g":
+                canonical = "g_CO2e"
+            else:
+                canonical = "metric_ton_CO2e"
     if canonical is None:
         raise calculation_error(
             ExceptionCode.ERR_UNIT_UNKNOWN,

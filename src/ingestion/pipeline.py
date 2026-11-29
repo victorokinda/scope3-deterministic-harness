@@ -496,8 +496,11 @@ def enrich_cached_document_with_vlm(
     base_url: str | None = None,
     env_file: Path | str = ".env",
     chart_reader: ChartReader | None = None,
+    table_transcriber: Any | None = None,
 ) -> dict[str, Any]:
-    """Run chart VLM on a cached SQLite PDF whose charts were not yet extracted and persist results."""
+    """Run chart VLM (IT PCFs) and/or raster-table VLM (image-table EPDs) on a cached SQLite PDF."""
+    from ..pipeline.v2_runner import parsed_document_from_db
+
     source_path = Path(str(doc_row.get("source_path") or ""))
     if not source_path.is_file() or source_path.suffix.casefold() != ".pdf":
         return doc_row
@@ -522,41 +525,84 @@ def enrich_cached_document_with_vlm(
         or (doc_row.get("category") == "it_equipment_pcf" and not already_tried_vlm)
         or (has_explicit_pie_cue and not already_has_charts and not already_retried_hi_dpi)
     )
-    if not needs_chart_vlm:
+
+    parsed_doc = parsed_document_from_db(doc_row)
+    already_tried_table_vlm = bool(
+        (doc_row.get("provenance") or {}).get("vision_table_vlm_enriched")
+    )
+    needs_table_vlm = (
+        doc_row.get("category") != "it_equipment_pcf"
+        and not already_tried_table_vlm
+        and needs_vision_table_fallback(parsed_doc)
+    )
+
+    if not needs_chart_vlm and not needs_table_vlm:
         return doc_row
 
-    reader = chart_reader or OpenAIVisionChartReader(
-        model=model, api_key=api_key, base_url=base_url, env_file=env_file
-    )
-    chart_pages, new_findings = detect_and_read_charts(
-        source_path,
-        enable_vlm=True,
-        chart_reader=reader,
-        category=str(doc_row.get("category") or ""),
-    )
-    if not new_findings:
-        return doc_row
-
-    vlm_tables = chart_findings_to_derived_tables(new_findings)
     parsed_payload = dict(doc_row.get("parsed") or {})
-    existing_derived = [
-        t
-        for t in parsed_payload.get("derived_tables", [])
-        if not str(t.get("table_id", "")).startswith("vlm-chart-")
-    ]
-    for tbl in vlm_tables:
-        existing_derived.append(asdict(tbl))
-    parsed_payload["derived_tables"] = existing_derived
-
+    existing_derived = list(parsed_payload.get("derived_tables", []))
     prov = dict(doc_row.get("provenance") or {})
-    prov["chart_pages_detected"] = chart_pages
-    prov["chart_vlm_enriched"] = True
-    if has_explicit_pie_cue:
-        prov["chart_vlm_hi_dpi_retried"] = True
+    updated_findings = list(existing_cf)
+    did_mutate = False
+
+    if needs_chart_vlm:
+        reader = chart_reader or OpenAIVisionChartReader(
+            model=model, api_key=api_key, base_url=base_url, env_file=env_file
+        )
+        chart_pages, new_findings = detect_and_read_charts(
+            source_path,
+            enable_vlm=True,
+            chart_reader=reader,
+            category=str(doc_row.get("category") or ""),
+        )
+        if new_findings:
+            vlm_tables = chart_findings_to_derived_tables(new_findings)
+            existing_derived = [
+                t
+                for t in existing_derived
+                if not str(t.get("table_id", "")).startswith("vlm-chart-")
+            ]
+            for tbl in vlm_tables:
+                existing_derived.append(asdict(tbl))
+            updated_findings = new_findings
+            prov["chart_pages_detected"] = chart_pages
+            prov["chart_vlm_enriched"] = True
+            if has_explicit_pie_cue:
+                prov["chart_vlm_hi_dpi_retried"] = True
+            did_mutate = True
+
+    if needs_table_vlm:
+        if callable(table_transcriber):
+            img_tables = tuple(table_transcriber(source_path, parsed_doc))
+        else:
+            img_tables = transcribe_image_tables_with_vlm(
+                source_path,
+                parsed_doc,
+                model=model,
+                api_key=api_key,
+                base_url=base_url,
+                env_file=env_file,
+            )
+        existing_derived = [
+            t
+            for t in existing_derived
+            if not re.match(r"^vlm-p\d+-t\d+$", str(t.get("table_id", "")))
+        ]
+        for tbl in img_tables:
+            existing_derived.append(asdict(tbl))
+        prov["vision_table_vlm_enriched"] = True
+        prov["vision_table_pages"] = sorted({int(t.page_number) for t in img_tables})
+        prov["vision_table_count"] = len(img_tables)
+        did_mutate = True
+
+    if not did_mutate:
+        return doc_row
+
+    parsed_payload["derived_tables"] = existing_derived
     updated = db.update_document_vlm(
         doc_row["document_id"],
         parsed=parsed_payload,
-        chart_findings=new_findings,
+        chart_findings=updated_findings,
         provenance=prov,
     )
     return updated or doc_row

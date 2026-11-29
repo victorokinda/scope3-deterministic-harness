@@ -737,20 +737,25 @@ def _classify_v2_module(text: str, *, allow_manufacturing: bool = False) -> str 
         k in raw for k in ("manufacturing", "production", "product stage")
     ):
         return "A1-A3"
-    has_up = "upstream" in raw or compact == "a1" or raw.startswith(("a1 ", "a1:", "a1-", "a1_"))
-    has_a2 = compact == "a2" or raw.startswith(("a2 ", "a2:", "a2-", "a2_")) or "/a2" in compact
-    has_core = (
-        "core" in raw
-        or compact == "a3"
-        or raw.startswith(("a3 ", "a3:", "a3-", "a3_"))
-        or "/a3" in compact
-    )
+    # Check explicit EN 15804 module tokens (A1 / A2 / A3) BEFORE generic 'upstream' / 'core' words
+    # so combined labels like 'Core A2' map to A2 rather than being shadowed by 'core' -> A3.
+    has_tok_a1 = bool(re.search(r"\ba1\b", raw)) or compact == "a1"
+    has_tok_a2 = bool(re.search(r"\ba2\b", raw)) or compact == "a2" or "/a2" in compact
+    has_tok_a3 = bool(re.search(r"\ba3\b", raw)) or compact == "a3" or "/a3" in compact
+    if has_tok_a1 and (has_tok_a2 or has_tok_a3):
+        return "A1-A3"
+    if has_tok_a1:
+        return "A1"
+    if has_tok_a2:
+        return "A2"
+    if has_tok_a3:
+        return "A3"
+    has_up = "upstream" in raw
+    has_core = "core" in raw
     if has_up and has_core:
         return "A1-A3"
     if has_up:
         return "A1"
-    if has_a2:
-        return "A2"
     if has_core:
         return "A3"
     return None
@@ -882,19 +887,54 @@ def _select_cradle_to_gate_claim(
             sorted(by_page.items(), key=lambda kv: kv[0]),
             key=lambda kv: _page_score(kv[1]),
         )[1]
-        by_bucket: dict[str, Any] = {}
+        by_bucket_list: dict[str, list[Any]] = defaultdict(list)
+        seen_subkeys: set[tuple[str, str]] = set()
+        bare_stage_labels = frozenset(
+            {"a1", "a2", "a3", "upstream", "core", "upstream a1", "core a2", "core a3"}
+        )
+        primary_variant_id = next(
+            (
+                str(getattr(c, "product_variant_id", "") or "")
+                for c in best_claims
+                if getattr(c, "product_variant_id", None)
+            ),
+            "",
+        )
         for c in best_claims:
             b = _v2_module_bucket(c, allow_manufacturing=allow_mfg)
-            if b not in by_bucket:
-                by_bucket[b] = c
+            if b in {"A1", "A2", "A3"}:
+                c_var = str(getattr(c, "product_variant_id", "") or "")
+                if primary_variant_id and c_var and c_var != primary_variant_id:
+                    continue
+                sub_label = " ".join(
+                    str(c.module_raw or c.module_canonical or "").casefold().split()
+                )
+                is_distinct_named_subcol = bool(
+                    sub_label and sub_label not in bare_stage_labels
+                )
+                if category == "food_beverages" or is_distinct_named_subcol:
+                    key = (b, sub_label)
+                    if key in seen_subkeys:
+                        continue
+                    seen_subkeys.add(key)
+                    by_bucket_list[b].append(c)
+                elif b not in by_bucket_list:
+                    by_bucket_list[b].append(c)
+            elif b not in by_bucket_list:
+                by_bucket_list[b].append(c)
 
-        if "A1-A3" in by_bucket:
-            c = by_bucket["A1-A3"]
+        if "A1-A3" in by_bucket_list:
+            c = by_bucket_list["A1-A3"][0]
             resolved_by_ind[ind_name] = (c.value, c, ("A1-A3",), tuple(c.citation_ids))
             continue
 
-        parts = [by_bucket[k] for k in ("A1", "A2", "A3") if k in by_bucket]
-        mods = tuple(k for k in ("A1", "A2", "A3") if k in by_bucket)
+        parts: list[Any] = []
+        mods_list: list[str] = []
+        for k in ("A1", "A2", "A3"):
+            if k in by_bucket_list:
+                parts.extend(by_bucket_list[k])
+                mods_list.append(k)
+        mods = tuple(mods_list)
         if len(parts) >= 2:
             with localcontext() as ctx:
                 ctx.prec = DECIMAL_PRECISION
@@ -2024,12 +2064,15 @@ def run_v2_pipeline(
             already_retried_hi = bool(
                 (d_row.get("provenance") or {}).get("chart_vlm_hi_dpi_retried")
             )
-            if already_has_charts:
-                continue
+            already_tried_table_vlm = bool(
+                (d_row.get("provenance") or {}).get("vision_table_vlm_enriched")
+            )
             if d_row["category"] == "it_equipment_pcf":
-                if not already_tried or not already_retried_hi:
+                if not already_has_charts and (not already_tried or not already_retried_hi):
                     docs_to_enrich[did] = d_row
-            elif not already_tried and needs_vision_table_fallback(parsed_document_from_db(d_row)):
+            elif not already_tried_table_vlm and needs_vision_table_fallback(
+                parsed_document_from_db(d_row)
+            ):
                 docs_to_enrich[did] = d_row
 
         if docs_to_enrich:
@@ -2056,8 +2099,9 @@ def run_v2_pipeline(
                         for c in (updated_doc.get("chart_findings") or [])
                         if c.get("status") == "extracted"
                     )
+                    tbl_n = int((updated_doc.get("provenance") or {}).get("vision_table_count") or 0)
                     emit(
-                        f"  [VLM {idx_v}/{len(docs_to_enrich)}] {d_row['filename']}: {ext_n} chart(s) extracted",
+                        f"  [VLM {idx_v}/{len(docs_to_enrich)}] {d_row['filename']}: {ext_n} chart(s), {tbl_n} table(s) extracted",
                         0.15,
                         "vlm",
                     )

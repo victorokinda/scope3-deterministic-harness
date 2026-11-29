@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import threading
 import time
 from collections import defaultdict
@@ -174,15 +175,25 @@ def _classify_module_text(text: str) -> str | None:
         return "OUT_OF_GATE"
     if "total" in raw and ("a1" not in compact and "core" not in raw and "upstream" not in raw):
         return "TOTAL_ALL_STAGES"
-    has_up = "upstream" in raw or compact == "a1" or raw.startswith(("a1 ", "a1:", "a1-", "a1_"))
-    has_a2 = compact == "a2" or raw.startswith(("a2 ", "a2:", "a2-", "a2_"))
-    has_core = "core" in raw or compact == "a3" or raw.startswith(("a3 ", "a3:", "a3-", "a3_"))
+    # Check explicit EN 15804 module tokens (A1 / A2 / A3) BEFORE generic 'upstream' / 'core' words
+    # so combined labels like 'Core A2' map to A2 rather than being shadowed by 'core' -> A3.
+    has_tok_a1 = bool(re.search(r"\ba1\b", raw)) or compact == "a1"
+    has_tok_a2 = bool(re.search(r"\ba2\b", raw)) or compact == "a2"
+    has_tok_a3 = bool(re.search(r"\ba3\b", raw)) or compact == "a3"
+    if has_tok_a1 and (has_tok_a2 or has_tok_a3):
+        return "A1-A3"
+    if has_tok_a1:
+        return "A1"
+    if has_tok_a2:
+        return "A2"
+    if has_tok_a3:
+        return "A3"
+    has_up = "upstream" in raw
+    has_core = "core" in raw
     if has_up and has_core:
         return "A1-A3"
     if has_up:
         return "A1"
-    if has_a2:
-        return "A2"
     if has_core:
         return "A3"
     return None
@@ -273,9 +284,20 @@ def _aggregate_indicator_claims(
 
     by_bucket_list: dict[str, list[Any]] = defaultdict(list)
     seen_subkeys: set[tuple[str, str]] = set()
+    primary_variant_id = next(
+        (
+            str(getattr(c, "product_variant_id", "") or "")
+            for c in best_page_claims
+            if getattr(c, "product_variant_id", None)
+        ),
+        "",
+    )
     for c in best_page_claims:
         b = _module_bucket(c)
         if allow_multi_subcolumn and b in {"A1", "A2", "A3"}:
+            c_var = str(getattr(c, "product_variant_id", "") or "")
+            if primary_variant_id and c_var and c_var != primary_variant_id:
+                continue
             sub_label = " ".join(str(c.module_raw or c.module_canonical or "").casefold().split())
             key = (b, sub_label)
             if key in seen_subkeys:
