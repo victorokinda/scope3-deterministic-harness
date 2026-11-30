@@ -1757,6 +1757,7 @@ def test_step5_run_scoped_capstone_report_figures_and_no_cross_run_aggregation(
 
     for png_name in (
         "tier_cost_accuracy_pareto.png",
+        "pcfbench_scoring_comparison.png",
         "category_tier_f1_heatmap.png",
         "matched_scope_ghg_materiality.png",
         "hitl_failure_taxonomy.png",
@@ -1766,12 +1767,30 @@ def test_step5_run_scoped_capstone_report_figures_and_no_cross_run_aggregation(
         assert png_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
     # Confirm Run B's ID never leaks into Run A's regenerated report
-    assert rid_b not in (regen_dir / "results.md").read_text(encoding="utf-8")
-    assert rid_a in (regen_dir / "results.md").read_text(encoding="utf-8")
+    res_md_text = (regen_dir / "results.md").read_text(encoding="utf-8")
+    assert rid_b not in res_md_text
+    assert rid_a in res_md_text
+    assert "Official PCFBench Task 7 Scoring" in res_md_text
+    assert "pcfbench_scoring_comparison.png" in res_md_text
+    assert "Official PCFBench Task 7 Scoring" in (regen_dir / "discussion.md").read_text(
+        encoding="utf-8"
+    )
     with (regen_dir / "capstone_tier_summary.csv").open(encoding="utf-8") as fh:
         tier_rows = list(_csv.DictReader(fh))
     assert len(tier_rows) == 1
     assert tier_rows[0]["run_id"] == rid_a
+    assert tier_rows[0]["pcfbench_all_cov"] == "1/1"
+    assert tier_rows[0]["pcfbench_all_within_2x"] == "1.000000"
+    assert tier_rows[0]["pcfbench_ver_cov"] == "1/1"
+    assert tier_rows[0]["pcfbench_ver_within_2x"] == "1.000000"
+    # Verify per-document unsnapped PCFBench columns exist
+    with (regen_dir / "capstone_per_document.csv").open(encoding="utf-8") as fh:
+        doc_rows = list(_csv.DictReader(fh))
+    assert len(doc_rows) == 1
+    assert doc_rows[0]["frontier_pred_gwp_raw"] == "5.48"
+    assert doc_rows[0]["frontier_rel_err"] == "0.000000"
+    assert doc_rows[0]["frontier_within_2x"] == "true"
+    assert doc_rows[0]["frontier_within_5x"] == "true"
     # Matched-scope GHG check: 1000 kg * 5.48 kg_CO2e/kg = 5.48 tCO2e vs $4000 * 1.280 = 5.12 tCO2e
     assert Decimal(tier_rows[0]["matched_supplier_t_co2e"]) == Decimal("5.4800")
     assert Decimal(tier_rows[0]["matched_spend_t_co2e"]) == Decimal("5.1200")

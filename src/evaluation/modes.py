@@ -27,6 +27,12 @@ from ..store.db import HarnessDB
 from .capstone_charts import generate_all_capstone_figures
 from .metrics import field_metrics
 from .pcfbench_cv import _preferred_indicator_for_skill, resolve_kgco2e_per_kg, values_match
+from .pcfbench_scoring import (
+    PCFBENCH_UPSTREAM_URL,
+    is_within_factor,
+    score_relative_error,
+    summarize_pcfbench_scores,
+)
 
 _SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
 
@@ -79,6 +85,54 @@ def _extract_normalized_comparable_fields(
             else:
                 pred["gwp_value"] = str(norm_val)
     return pred
+
+
+def _extract_raw_normalized_kgco2e(
+    ext: EPDExtractionResult,
+    exp_raw: dict[str, Any],
+    skill: ClimateSkill,
+) -> float | None:
+    """Return raw UNSNAPPED predicted numeric GWP (normalized to kg_CO2e/kg when gold is kg_CO2e/kg).
+
+    Unlike ``_extract_normalized_comparable_fields()``, this NEVER snaps predictions within 0.5%
+    to the ground-truth value so official PCFBench relative errors preserve true sub-percent deltas.
+    """
+    exp_unit = str(exp_raw.get("gwp_unit") or "").strip()
+    if exp_unit == "kg_CO2e/kg":
+        is_food = skill.skill_id == "food_beverages"
+        norm_val, _tag, _conv, _err = resolve_kgco2e_per_kg(
+            ext,
+            prefer_indicator=_preferred_indicator_for_skill(skill),
+            fallback_declared_unit="kg",
+            allow_multi_subcolumn=True,
+            prefer_total_if_high_biogenic=is_food,
+        )
+        return float(norm_val) if norm_val is not None else None
+    if ext.lifecycle_values and ext.lifecycle_values[0].value is not None:
+        return float(ext.lifecycle_values[0].value)
+    return None
+
+
+def _parse_optional_float(val: Any) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt_ratio_pct(val: float | None, *, signed: bool = False, decimals: int = 2) -> str:
+    if val is None:
+        return "NA"
+    pct = val * 100.0
+    if signed:
+        return f"{pct:+.{decimals}f}%"
+    return f"{pct:.{decimals}f}%"
+
+
+def _fmt_opt_metric(val: float | None) -> str:
+    return "NA" if val is None else f"{val:.6f}"
 
 
 def evaluate_skill_against_ground_truth(
@@ -445,10 +499,14 @@ def generate_capstone_report_from_runs(
                 "median_latency_s": median_lat,
             }
 
-        # Exact GWP value match counts, HITL taxonomy, self-healing telemetry, and safety guardrail precision
+        # Exact GWP value match counts, official PCFBench scoring, HITL taxonomy, self-healing telemetry, and safety audit
         exact_gwp_matches = 0
         gwp_diffs = 0
         gwp_misses = 0
+        pcf_all_rel_errors: list[float | None] = []
+        pcf_ver_rel_errors: list[float | None] = []
+        pcf_cat_all: dict[str, list[float | None]] = {}
+        pcf_cat_ver: dict[str, list[float | None]] = {}
         hitl_taxonomy: Counter[str] = Counter()
         hitl_caught_errors = 0
         hitl_false_alarms = 0
@@ -500,7 +558,18 @@ def generate_capstone_report_from_runs(
             reasons = [str(r) for r in ((ext_row or {}).get("reasons") or [])]
 
             pred_val: str | None = None
+            raw_pred_val: float | None = None
+            rel_err: float | None = None
+            abs_re: float | None = None
+            w2: bool | None = None
+            w5: bool | None = None
             match_label = "NO_GT"
+            exp_float = (
+                _parse_optional_float((gt_row.get("expected") or {}).get("gwp_value"))
+                if gt_row
+                else None
+            )
+
             if ext_row and gt_row:
                 exp = gt_row["expected"]
                 if ext_row.get("payload"):
@@ -509,8 +578,10 @@ def generate_capstone_report_from_runs(
                         skill = load_skill(_skill_path_for_category(cat))
                         pf = _extract_normalized_comparable_fields(ext_obj, exp, skill)
                         pred_val = pf.get("gwp_value")
+                        raw_pred_val = _extract_raw_normalized_kgco2e(ext_obj, exp, skill)
                     except Exception:
                         pred_val = None
+                        raw_pred_val = None
                 if pred_val is None:
                     gwp_misses += 1
                     match_label = "MISS"
@@ -532,16 +603,44 @@ def generate_capstone_report_from_runs(
                     else:
                         hitl_caught_errors += 1
 
+            if gt_row and exp_float is not None:
+                rel_err = score_relative_error(raw_pred_val, exp_float)
+                abs_re = abs(rel_err) if rel_err is not None else None
+                w2 = is_within_factor(rel_err, 2.0)
+                w5 = is_within_factor(rel_err, 5.0)
+                pcf_all_rel_errors.append(rel_err)
+                pcf_ver_rel_errors.append(rel_err if passed else None)
+                pcf_cat_all.setdefault(cat, []).append(rel_err)
+                pcf_cat_ver.setdefault(cat, []).append(rel_err if passed else None)
+
             if ext_row and not passed:
                 hitl_taxonomy[_classify_hitl_reason(ext_row)] += 1
 
             rec["tiers"][rid] = {
                 "tier": tier_name,
                 "pred_gwp": pred_val or "",
+                "pred_gwp_raw": f"{raw_pred_val:.6g}" if raw_pred_val is not None else "",
+                "rel_err": f"{rel_err:.6f}" if rel_err is not None else "",
+                "abs_re": f"{abs_re:.6f}" if abs_re is not None else "",
+                "within_2x": "" if w2 is None else ("true" if w2 else "false"),
+                "within_5x": "" if w5 is None else ("true" if w5 else "false"),
                 "match": match_label,
                 "state": state,
                 "reasons": "; ".join(reasons[:2])[:180],
             }
+
+        pcfbench_scoring: dict[str, Any] = {
+            "upstream_source": PCFBENCH_UPSTREAM_URL,
+            "all_extracted": summarize_pcfbench_scores(pcf_all_rel_errors),
+            "verified_only": summarize_pcfbench_scores(pcf_ver_rel_errors),
+            "by_category": {
+                cat: {
+                    "all_extracted": summarize_pcfbench_scores(pcf_cat_all[cat]),
+                    "verified_only": summarize_pcfbench_scores(pcf_cat_ver.get(cat, [])),
+                }
+                for cat in sorted(pcf_cat_all)
+            },
+        }
 
         # Matched-scope GHG Materiality & Hybrid Portfolio calculations (apples-to-apples!)
         spend_by_item: dict[str, Decimal] = {}
@@ -663,6 +762,7 @@ def generate_capstone_report_from_runs(
                     "autopass_exact_match": autopass_exact,
                     "autopass_diff": autopass_diff,
                 },
+                "pcfbench_scoring": pcfbench_scoring,
                 "ghg_materiality": {
                     "matched_items": len(matched_ids),
                     "full_spend_baseline_t_co2e": str(round(full_spend_t, 4)),
@@ -760,10 +860,24 @@ def generate_capstone_report_from_runs(
                 "matched_delta_pct",
                 "hybrid_portfolio_t_co2e",
                 "hybrid_delta_pct",
+                "pcfbench_all_cov",
+                "pcfbench_all_median_abs_re",
+                "pcfbench_all_mean_re",
+                "pcfbench_all_within_2x",
+                "pcfbench_all_within_2x_full",
+                "pcfbench_all_within_5x",
+                "pcfbench_ver_cov",
+                "pcfbench_ver_median_abs_re",
+                "pcfbench_ver_mean_re",
+                "pcfbench_ver_within_2x",
+                "pcfbench_ver_within_2x_full",
+                "pcfbench_ver_within_5x",
             ]
         )
         for tr in tier_results:
             ghg = tr["ghg_materiality"]
+            pcf_all = tr["pcfbench_scoring"]["all_extracted"]
+            pcf_ver = tr["pcfbench_scoring"]["verified_only"]
             writer.writerow(
                 [
                     tr["run_id"],
@@ -799,6 +913,18 @@ def generate_capstone_report_from_runs(
                     ghg["matched_delta_pct"],
                     ghg["hybrid_portfolio_t_co2e"],
                     ghg["hybrid_delta_pct"],
+                    f"{pcf_all['scored_items']}/{pcf_all['total_items']}",
+                    _fmt_opt_metric(pcf_all["median_abs_re"]),
+                    _fmt_opt_metric(pcf_all["mean_re"]),
+                    _fmt_opt_metric(pcf_all["within_2x"]),
+                    _fmt_opt_metric(pcf_all["within_2x_full_corpus"]),
+                    _fmt_opt_metric(pcf_all["within_5x"]),
+                    f"{pcf_ver['scored_items']}/{pcf_ver['total_items']}",
+                    _fmt_opt_metric(pcf_ver["median_abs_re"]),
+                    _fmt_opt_metric(pcf_ver["mean_re"]),
+                    _fmt_opt_metric(pcf_ver["within_2x"]),
+                    _fmt_opt_metric(pcf_ver["within_2x_full_corpus"]),
+                    _fmt_opt_metric(pcf_ver["within_5x"]),
                 ]
             )
 
@@ -822,7 +948,17 @@ def generate_capstone_report_from_runs(
     ]
     for _, pref in tier_col_keys:
         per_doc_headers.extend(
-            [f"{pref}_pred_gwp", f"{pref}_match", f"{pref}_state", f"{pref}_reasons"]
+            [
+                f"{pref}_pred_gwp",
+                f"{pref}_pred_gwp_raw",
+                f"{pref}_rel_err",
+                f"{pref}_abs_re",
+                f"{pref}_within_2x",
+                f"{pref}_within_5x",
+                f"{pref}_match",
+                f"{pref}_state",
+                f"{pref}_reasons",
+            ]
         )
     with per_doc_csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
@@ -841,6 +977,11 @@ def generate_capstone_report_from_runs(
                 row_out.extend(
                     [
                         tinfo.get("pred_gwp", ""),
+                        tinfo.get("pred_gwp_raw", ""),
+                        tinfo.get("rel_err", ""),
+                        tinfo.get("abs_re", ""),
+                        tinfo.get("within_2x", ""),
+                        tinfo.get("within_5x", ""),
                         tinfo.get("match", ""),
                         tinfo.get("state", ""),
                         tinfo.get("reasons", ""),
@@ -880,6 +1021,7 @@ def generate_capstone_report_from_runs(
         "2. **Skill-Guided Structured KIE (Zero LLM Arithmetic):** Schema-constrained extraction (`instructor` + Pydantic v2 strict contracts) extracts verbatim GWP values, lifecycle modules, declared units, physical conversion properties, and page-grounded citations at `temperature = 0` without performing arithmetic.",
         f"3. **Provenance-Completeness Judging & HITL Triage:** A deterministic rubric judge (`v2.0.0`, threshold $\\theta = {hitl_threshold if hitl_threshold is not None else Decimal('0.90')}$) gates handover to Python calculators; ungrounded, ambiguous, or bridge-deficient items fail closed to Human-in-the-Loop (HITL) review.",
         "4. **Deterministic GHG Protocol Calculation:** All spend-based USEEIO baselines (`USEEIO v2.0.1-411`) and supplier-specific product footprints execute strictly in versioned Python (`Decimal` 34-digit precision + `Pint` unit registry + explicit physical bridges).",
+        f"5. **Official PCFBench Task 7 Scoring (`epd.py`):** Numeric predictions (raw, unsnapped deterministic `kg_CO2e/kg` outputs) are scored verbatim against [`watershed-climate/pcfbench/scoring/epd.py`]({PCFBENCH_UPSTREAM_URL}) (`Median |RE|`, signed `Mean RE`, symmetric `|log2(pred/truth)| < log2(F)` `Within 2x` / `Within 5x`) alongside explicit Coverage and Full-Corpus `Within 2x` rates across both `All Extracted` and `Verified (Auto-Passed)` scopes.",
         "",
         "## 2. Evaluated Model Runs & Controls",
         "",
@@ -961,7 +1103,84 @@ def generate_capstone_report_from_runs(
             "",
             "![Cost-Accuracy Pareto Frontier](figures/tier_cost_accuracy_pareto.png)",
             "",
-            "## 2. Disaggregated Extraction Performance by Model Tier & Corpus Type",
+            "## 2. Official PCFBench Task 7 Scoring (`epd.py`)",
+            "",
+            f"> **Upstream Reference:** Metrics follow [`watershed-climate/pcfbench/scoring/epd.py`]({PCFBENCH_UPSTREAM_URL}) verbatim using raw, **unsnapped** deterministic `kg_CO2e/kg` outputs (`rel_err = (pred - truth) / truth`; symmetric factor check `|log2(pred / truth)| < log2(F)` so `0.5 < pred/truth < 2.0` for `Within 2x` and `0.2 < pred/truth < 5.0` for `Within 5x`). Because upstream `epd.py` drops missing (`None`) predictions from its denominator, **Coverage** and **Full-Corpus Within 2x** (`N_within_2x / N_total`) are reported alongside both `All Extracted` (paper-comparable) and `Verified (Auto-Passed)` (Deterministic Divide release accuracy) scopes.",
+            "",
+            "| Tier | Scope | Coverage | Median \\|RE\\| | Mean RE (Signed) | Within 2x (`epd.py`) | Full-Corpus Within 2x | Within 5x (`epd.py`) |",
+            "|---|---|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for tr in tier_results:
+        pcf = tr["pcfbench_scoring"]
+        for scope_label, sdata in (
+            ("All Extracted", pcf["all_extracted"]),
+            ("Verified (Auto-Passed)", pcf["verified_only"]),
+        ):
+            cov_str = f"{sdata['scored_items']}/{sdata['total_items']} ({sdata['coverage_pct']:.1f}%)"
+            w2_str = (
+                f"{_fmt_ratio_pct(sdata['within_2x'], decimals=1)} ({sdata['within_2x_count']}/{sdata['scored_items']})"
+                if sdata["within_2x"] is not None
+                else "NA"
+            )
+            w2_full_str = (
+                f"{_fmt_ratio_pct(sdata['within_2x_full_corpus'], decimals=1)} ({sdata['within_2x_count']}/{sdata['total_items']})"
+                if sdata["within_2x_full_corpus"] is not None
+                else "NA"
+            )
+            w5_str = (
+                f"{_fmt_ratio_pct(sdata['within_5x'], decimals=1)} ({sdata['within_5x_count']}/{sdata['scored_items']})"
+                if sdata["within_5x"] is not None
+                else "NA"
+            )
+            res_lines.append(
+                f"| **{tr['tier']}** | {scope_label} | {cov_str} | "
+                f"**{_fmt_ratio_pct(sdata['median_abs_re'], decimals=2)}** | "
+                f"{_fmt_ratio_pct(sdata['mean_re'], signed=True, decimals=2)} | "
+                f"**{w2_str}** | {w2_full_str} | {w5_str} |"
+            )
+
+    res_lines.extend(
+        [
+            "",
+            "![Official PCFBench Task 7 Scoring Comparison](figures/pcfbench_scoring_comparison.png)",
+            "",
+        ]
+    )
+
+    pcf_lead_tier = max(
+        tier_results,
+        key=lambda t: (
+            t["pcfbench_scoring"]["all_extracted"]["within_2x_count"],
+            t["pcfbench_scoring"]["all_extracted"]["scored_items"],
+        ),
+    )
+    if pcf_lead_tier["pcfbench_scoring"]["by_category"]:
+        res_lines.extend(
+            [
+                f"### Category-Level Official PCFBench Scoring ({pcf_lead_tier['tier']} — `{pcf_lead_tier['model_id']}`, All Extracted)",
+                "",
+                "| Product Category | Coverage | Median \\|RE\\| | Mean RE (Signed) | Within 2x (`epd.py`) | Full-Corpus Within 2x | Within 5x (`epd.py`) | Verified Cov |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for cat, cdata in pcf_lead_tier["pcfbench_scoring"]["by_category"].items():
+            ca = cdata["all_extracted"]
+            cv = cdata["verified_only"]
+            res_lines.append(
+                f"| `{cat}` | {ca['scored_items']}/{ca['total_items']} ({ca['coverage_pct']:.0f}%) | "
+                f"{_fmt_ratio_pct(ca['median_abs_re'], decimals=2)} | "
+                f"{_fmt_ratio_pct(ca['mean_re'], signed=True, decimals=2)} | "
+                f"{_fmt_ratio_pct(ca['within_2x'], decimals=1)} | "
+                f"{_fmt_ratio_pct(ca['within_2x_full_corpus'], decimals=1)} | "
+                f"{_fmt_ratio_pct(ca['within_5x'], decimals=1)} | "
+                f"{cv['scored_items']}/{cv['total_items']} |"
+            )
+        res_lines.append("")
+
+    res_lines.extend(
+        [
+            "## 3. Disaggregated Extraction Performance by Model Tier & Corpus Type",
             "",
             "| Tier | Model | Corpus Type | Docs | Precision | Recall | F1 | Provenance Pass | Median Lat (s) |",
             "|---|---|---|---:|---:|---:|---:|---:|---:|",
@@ -981,7 +1200,7 @@ def generate_capstone_report_from_runs(
             "",
             "![Category x Tier F1 Heatmap](figures/category_tier_f1_heatmap.png)",
             "",
-            "## 3. Scope 3 GHG Materiality: Matched-Scope Spend vs. Supplier-Specific & Hybrid Portfolio",
+            "## 4. Scope 3 GHG Materiality: Matched-Scope Spend vs. Supplier-Specific & Hybrid Portfolio",
             "",
             "> **Methodological Note:** Comparing full-corpus spend totals against partial supplier-specific totals understates supplier emissions whenever HITL items are excluded. The table below reports an **apples-to-apples matched-scope delta** strictly over verified items, alongside the GHG Protocol **Hybrid Portfolio Total** (supplier-specific where verified + USEEIO spend fallback for HITL items).",
             "",
@@ -1029,7 +1248,7 @@ def generate_capstone_report_from_runs(
     # HITL Escalation Taxonomy & Safety Audit
     res_lines.extend(
         [
-            "## 4. HITL Escalation Taxonomy & Provenance-Gating Safety Audit",
+            "## 5. HITL Escalation Taxonomy & Provenance-Gating Safety Audit",
             "",
             "| Tier | HITL Total | Safety Precision (Errors Caught) | Auto-Pass Exact / Diff | Root-Cause Breakdown |",
             "|---|---:|---:|---:|---|",
@@ -1056,7 +1275,7 @@ def generate_capstone_report_from_runs(
             "",
             "![HITL Failure Taxonomy](figures/hitl_failure_taxonomy.png)",
             "",
-            "## 5. Token & Prompt-Caching Telemetry",
+            "## 6. Token & Prompt-Caching Telemetry",
             "",
             "| Tier | Prompt Tokens | Cached Tokens | Cache Hit % | Completion Tokens | Reasoning Tokens | Total Cost (USD) |",
             "|---|---:|---:|---:|---:|---:|---:|",
@@ -1099,6 +1318,34 @@ def generate_capstone_report_from_runs(
             )
         disc_lines.append(
             f"- **Tier Scaling & Cost-Accuracy Pareto:** `{best_f1_tr['tier']}` (`{best_f1_tr['model_id']}`) achieved the highest extraction F1 (**{best_f1_tr['overall_f1']}**, exact GWP match **{best_f1_tr['exact_gwp_matches']}/{best_f1_tr['gt_evaluated_docs']}**, STP **{best_f1_tr['stp_rate_pct']:.1f}%**) at **${Decimal(best_f1_tr['total_cost_usd']):.4f}** total cost.{cost_ratio_note}"
+        )
+
+    scored_pcf_tiers = [
+        tr for tr in tier_results if tr["pcfbench_scoring"]["all_extracted"]["scored_items"] > 0
+    ]
+    if scored_pcf_tiers:
+        best_pcf = max(
+            scored_pcf_tiers,
+            key=lambda t: (
+                t["pcfbench_scoring"]["all_extracted"]["within_2x_count"],
+                -(t["pcfbench_scoring"]["all_extracted"]["median_abs_re"] or 0.0),
+            ),
+        )
+        pa = best_pcf["pcfbench_scoring"]["all_extracted"]
+        pv = best_pcf["pcfbench_scoring"]["verified_only"]
+        ver_note = ""
+        if pv["scored_items"] > 0:
+            ver_note = (
+                f" Restricted strictly to Deterministic-Divide **Verified (Auto-Passed)** items "
+                f"({pv['scored_items']}/{pv['total_items']}), accuracy reached **{_fmt_ratio_pct(pv['within_2x'], decimals=1)}** "
+                f"`Within 2x` (Median |RE| **{_fmt_ratio_pct(pv['median_abs_re'], decimals=2)}**)."
+            )
+        disc_lines.append(
+            f"- **Official PCFBench Task 7 Scoring (`epd.py`):** Under verbatim upstream PCFBench scoring (unsnapped `kg_CO2e/kg`), "
+            f"`{best_pcf['tier']}` (`{best_pcf['model_id']}`) achieved **{_fmt_ratio_pct(pa['within_2x'], decimals=1)}** `Within 2x` "
+            f"(**{_fmt_ratio_pct(pa['within_2x_full_corpus'], decimals=1)}** full-corpus penalized, coverage **{pa['scored_items']}/{pa['total_items']}**), "
+            f"**{_fmt_ratio_pct(pa['within_5x'], decimals=1)}** `Within 5x`, Median |RE| **{_fmt_ratio_pct(pa['median_abs_re'], decimals=2)}**, "
+            f"and signed Mean RE **{_fmt_ratio_pct(pa['mean_re'], signed=True, decimals=2)}**.{ver_note}"
         )
 
     lead_ghg = lead_tier["ghg_materiality"]

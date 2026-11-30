@@ -27,6 +27,7 @@ from ..models.enums import CalculationMethod, ScopeCategory
 from ..models.extraction import EPDExtractionResult
 from ..pipeline.v2_runner import HeuristicOfflineClient
 from .pcfbench import DEFAULT_PCFBENCH_DIR, load_fetch_manifest, public_case_view
+from .pcfbench_scoring import score_relative_error, summarize_pcfbench_scores
 
 
 def build_hybrid_split(
@@ -982,6 +983,10 @@ def evaluate_pcfbench_split(
             if split == "cv":
                 fail_entry["expected_kgco2e"] = expected_kgco2e
 
+        rel_err = score_relative_error(
+            float(pred_val) if pred_val is not None else None,
+            float(expected_kgco2e) if expected_kgco2e is not None else None,
+        )
         return {
             "fold": fold_name,
             "id": rec_id,
@@ -990,6 +995,7 @@ def evaluate_pcfbench_split(
             "skill_tag": f"{skill.version}:{skill.sha256[:12]}",
             "passed": is_pass,
             "conv_used": conv_used,
+            "relative_error": rel_err,
             "failure": fail_entry,
         }
 
@@ -1044,6 +1050,10 @@ def evaluate_pcfbench_split(
         for fam, flags in sorted(family_totals.items())
     }
 
+    pcfbench_summary = summarize_pcfbench_scores(
+        [out.get("relative_error") for out in outcomes]
+    )
+
     run_id = f"pcfbench-{split}-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6]}"
     result = {
         "run_id": run_id,
@@ -1056,6 +1066,7 @@ def evaluate_pcfbench_split(
         "total_passed": total_pass,
         "average_fold_pass_rate": avg_pass_rate,
         "deterministic_conversions_used": conversions_used,
+        "pcfbench_scoring": pcfbench_summary,
         "skill_versions": skill_hashes,
         "folds": fold_summaries,
         "by_family": by_family,

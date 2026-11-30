@@ -397,15 +397,119 @@ def render_hitl_failure_taxonomy_chart(tier_rows: list[dict[str, Any]], out_png:
     return _svg_to_png("\n".join(parts), out_png)
 
 
+def render_pcfbench_scoring_chart(tier_rows: list[dict[str, Any]], out_png: Path) -> Path:
+    """Grouped bar chart of official PCFBench epd.py Within 2x / 5x & Full-Corpus rates per tier."""
+    w, h = 760, 435
+    ml, mr, mt, mb = 74, 34, 86, 76
+    pw, ph = w - ml - mr, h - mt - mb
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
+        f'<rect width="{w}" height="{h}" fill="#ffffff"/>',
+        '<text x="34" y="28" font-family="DejaVu Sans, sans-serif" font-size="15.5" font-weight="bold" fill="#0f172a">Official PCFBench Task 7 Scoring (epd.py) Across Model Tiers</text>',
+        '<text x="34" y="46" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#475569">Symmetric log2 Within 2x / Within 5x rates (unsnapped kgCO2e/kg); compares evaluated-only vs. full-corpus penalized rates</text>',
+    ]
+
+    legend = [
+        ("#1d4ed8", "Within 2x (All Extracted)"),
+        ("#0891b2", "Within 2x (Full-Corpus)"),
+        ("#7c3aed", "Within 5x (All Extracted)"),
+        ("#059669", "Within 2x (Verified Only)"),
+    ]
+    lx = 34
+    for col, lbl in legend:
+        parts.append(f'<rect x="{lx}" y="58" width="11" height="11" rx="2" fill="{col}"/>')
+        parts.append(
+            f'<text x="{lx + 15}" y="67" font-family="DejaVu Sans, sans-serif" font-size="9.8" fill="#334155">{escape(lbl)}</text>'
+        )
+        lx += 176
+
+    # Y grid 0..100%
+    for pct in (0, 20, 40, 60, 80, 100):
+        y = mt + ph - (pct / 100.0) * ph
+        parts.append(
+            f'<line x1="{ml}" y1="{y:.1f}" x2="{w - mr}" y2="{y:.1f}" stroke="#e2e8f0" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<text x="{ml - 10}" y="{y + 4:.1f}" text-anchor="end" font-family="DejaVu Sans, sans-serif" font-size="10" fill="#475569">{pct}%</text>'
+        )
+
+    parts.append(
+        f'<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{mt + ph}" stroke="#334155" stroke-width="1.4"/>'
+    )
+    parts.append(
+        f'<line x1="{ml}" y1="{mt + ph}" x2="{w - mr}" y2="{mt + ph}" stroke="#334155" stroke-width="1.4"/>'
+    )
+    parts.append(
+        f'<text x="20" y="{mt + ph / 2:.1f}" text-anchor="middle" transform="rotate(-90 20 {mt + ph / 2:.1f})" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#1e293b">Score (%)</text>'
+    )
+
+    n = max(len(tier_rows), 1)
+    group_w = pw / n
+    bar_w = min(36.0, (group_w * 0.76) / 4.0)
+    gap = 5.0
+
+    for idx, tr in enumerate(tier_rows):
+        pcf = tr.get("pcfbench_scoring") or {}
+        all_s = pcf.get("all_extracted") or {}
+        ver_s = pcf.get("verified_only") or {}
+
+        vals = [
+            (_safe_float(all_s.get("within_2x")) * 100.0, "#1d4ed8", all_s.get("within_2x") is not None),
+            (
+                _safe_float(all_s.get("within_2x_full_corpus")) * 100.0,
+                "#0891b2",
+                all_s.get("within_2x_full_corpus") is not None,
+            ),
+            (_safe_float(all_s.get("within_5x")) * 100.0, "#7c3aed", all_s.get("within_5x") is not None),
+            (_safe_float(ver_s.get("within_2x")) * 100.0, "#059669", ver_s.get("within_2x") is not None),
+        ]
+        gx = ml + idx * group_w + (group_w - (4 * bar_w + 3 * gap)) / 2
+        for b_i, (val, col, has_val) in enumerate(vals):
+            bx = gx + b_i * (bar_w + gap)
+            clamped = min(max(val, 0.0), 100.0) if has_val else 0.0
+            bh = (clamped / 100.0) * ph
+            by = mt + ph - bh
+            parts.append(
+                f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{max(bh, 1.0):.1f}" rx="3" fill="{col}" fill-opacity="{0.92 if has_val else 0.2}"/>'
+            )
+            lbl_txt = f"{clamped:.0f}%" if has_val else "NA"
+            parts.append(
+                f'<text x="{bx + bar_w / 2:.1f}" y="{by - 5:.1f}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.2" fill="#1e293b">{lbl_txt}</text>'
+            )
+
+        tier_lbl = str(tr.get("tier", f"tier-{idx + 1}")).upper()
+        n_scored = int(all_s.get("scored_items", 0))
+        n_tot = int(all_s.get("total_items", 0))
+        cov_pct = _safe_float(all_s.get("coverage_pct"))
+        med_raw = all_s.get("median_abs_re")
+        med_str = f"{float(med_raw) * 100.0:.2f}%" if med_raw is not None else "NA"
+        ver_n = int(ver_s.get("scored_items", 0))
+        cx = ml + idx * group_w + group_w / 2
+        parts.append(
+            f'<text x="{cx:.1f}" y="{mt + ph + 18}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">{escape(tier_lbl)}</text>'
+        )
+        parts.append(
+            f'<text x="{cx:.1f}" y="{mt + ph + 33}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.6" fill="#475569">Cov: {n_scored}/{n_tot} ({cov_pct:.0f}%) | Ver: {ver_n}/{n_tot}</text>'
+        )
+        parts.append(
+            f'<text x="{cx:.1f}" y="{mt + ph + 47}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="9.6" fill="#475569">Med |RE|: {escape(med_str)}</text>'
+        )
+
+    parts.append("</svg>")
+    return _svg_to_png("\n".join(parts), out_png)
+
+
 def generate_all_capstone_figures(
     tier_rows: list[dict[str, Any]], output_dir: Path
 ) -> dict[str, str]:
-    """Render all 4 publication-grade PNG figures under output_dir/figures/."""
+    """Render all 5 publication-grade PNG figures under output_dir/figures/."""
     fig_dir = output_dir / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
     generated: dict[str, str] = {}
     chart_specs = [
         ("cost_accuracy_pareto", "tier_cost_accuracy_pareto.png", render_cost_accuracy_pareto),
+        ("pcfbench_scoring", "pcfbench_scoring_comparison.png", render_pcfbench_scoring_chart),
         ("category_f1_heatmap", "category_tier_f1_heatmap.png", render_category_f1_heatmap),
         ("matched_scope_ghg", "matched_scope_ghg_materiality.png", render_matched_scope_ghg_chart),
         ("hitl_failure_taxonomy", "hitl_failure_taxonomy.png", render_hitl_failure_taxonomy_chart),

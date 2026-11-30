@@ -73,6 +73,11 @@ def _render_capstone_artifacts_panel(
             "Scatter chart comparing total LLM run cost in USD against overall extraction F1 across model tiers",
         ),
         (
+            "pcfbench_scoring_comparison.png",
+            "Official PCFBench Task 7 scoring",
+            "Grouped bar chart comparing official symmetric Within 2x, Full-Corpus Within 2x, Within 5x, and Verified Within 2x scores across model tiers",
+        ),
+        (
             "category_tier_f1_heatmap.png",
             "Category × tier F1 heatmap",
             "Heatmap of disaggregated extraction F1 scores across product categories and model tiers",
