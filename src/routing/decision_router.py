@@ -25,6 +25,7 @@ CANONICAL_PURCHASE_UNITS: frozenset[str] = frozenset(
         "g",
         "lb",
         "metric_ton",
+        "short_ton",
         "m^2",
         "ft^2",
         "m^3",
@@ -234,6 +235,7 @@ _DIMENSION_BY_CANONICAL: dict[str, str] = {
     "g": "mass",
     "lb": "mass",
     "metric_ton": "mass",
+    "short_ton": "mass",
     "m^2": "area",
     "ft^2": "area",
     "m^3": "volume",
@@ -565,7 +567,7 @@ class DecisionRouter:
             "Respond ONLY with a JSON object:\n"
             "{\n"
             '  "action": "map_unit" | "unpack_package" | "unpack_dimensions" | "abstain",\n'
-            '  "canonical_unit": one of ["kg","g","lb","metric_ton","m^2","ft^2","m^3","ft^3","yd^3","liter","gallon","board_foot","piece","linear_meter","linear_foot","kWh"] or null,\n'
+            '  "canonical_unit": one of ["kg","g","lb","metric_ton","short_ton","m^2","ft^2","m^3","ft^3","yd^3","liter","gallon","board_foot","piece","linear_meter","linear_foot","kWh"] or null,\n'
             '  "multiplier_raw": verbatim numeric substring from the unit/description for unpack_package or null,\n'
             '  "width_raw": verbatim width numeric substring for unpack_dimensions or null,\n'
             '  "height_raw": verbatim height numeric substring for unpack_dimensions or null,\n'

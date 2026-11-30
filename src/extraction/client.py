@@ -56,22 +56,34 @@ def _supports_explicit_cache_control(endpoint: str | None, model_id: str | None)
     )
 
 
+DEFAULT_EXTRACTION_MAX_TOKENS = 16384
+
+
 def _is_openrouter_endpoint(endpoint: str | None) -> bool:
     return bool(endpoint and "openrouter.ai" in endpoint.casefold())
 
 
 def _is_reasoning_model_id(model_id: str | None) -> bool:
-    """Identify OpenRouter models that emit reasoning tokens by default and need an effort cap for KIE."""
+    """Identify OpenRouter models that benefit from a default 'low' reasoning-effort cap for KIE.
+
+    Note: DeepSeek V4.1 Flash on Wafer is intentionally excluded from default 'low' capping because
+    empirical telemetry showed effort='low' caused premature empty lifecycle_values on Wafer, while
+    unbounded reasoning with max_tokens=16384 + self-healing escalation recovers cleanly.
+    """
     mid = (model_id or "").casefold()
-    return any(tok in mid for tok in ("deepseek", "qwen3", "gpt-5", "thinking", "-r1", "/r1", "qwq"))
+    return any(tok in mid for tok in ("qwen3", "gpt-5", "thinking", "-r1", "/r1", "qwq"))
 
 
 def _build_openrouter_extra_body(
     model_id: str | None,
     reasoning_effort: str | None,
+    *,
+    force_omit_reasoning: bool = False,
 ) -> dict[str, Any]:
-    """Build OpenRouter extra_body with usage telemetry and a bounded reasoning effort for structured KIE."""
+    """Build OpenRouter extra_body with usage telemetry and optional bounded reasoning effort."""
     body: dict[str, Any] = {"usage": {"include": True}}
+    if force_omit_reasoning:
+        return body
     if reasoning_effort is not None:
         body["reasoning"] = {"effort": reasoning_effort}
     elif _is_reasoning_model_id(model_id):
@@ -236,10 +248,17 @@ class InstructorOpenAIClient:
     def extract(self, *, request: dict[str, Any], system_prompt: str) -> dict[str, Any]:
         use_cc = _supports_explicit_cache_control(self.config.endpoint, self.config.model_id)
         is_openrouter = _is_openrouter_endpoint(self.config.endpoint)
+        overrides = request.get("_runtime_overrides")
+        if not isinstance(overrides, dict):
+            overrides = {}
+        eff_max_tokens = int(overrides.get("max_tokens") or DEFAULT_EXTRACTION_MAX_TOKENS)
+        eff_reasoning = overrides.get("reasoning_effort", self.config.reasoning_effort)
+        force_omit_reasoning = bool(overrides.get("force_omit_reasoning", False))
+
         inference_options: dict[str, Any] = {
             "model": self.config.model_id,
             "temperature": 0,
-            "max_tokens": 8192,
+            "max_tokens": eff_max_tokens,
             "max_retries": 2,
             "strict": False,
             "response_model": ExtractionPayload,
@@ -254,10 +273,12 @@ class InstructorOpenAIClient:
             inference_options["seed"] = self.config.seed
         if is_openrouter:
             inference_options["extra_body"] = _build_openrouter_extra_body(
-                self.config.model_id, self.config.reasoning_effort
+                self.config.model_id,
+                eff_reasoning,
+                force_omit_reasoning=force_omit_reasoning,
             )
-        elif self.config.reasoning_effort is not None:
-            inference_options["reasoning_effort"] = self.config.reasoning_effort
+        elif eff_reasoning is not None and not force_omit_reasoning:
+            inference_options["reasoning_effort"] = eff_reasoning
 
         # Gracefully strip optional parameters (cache_control / reasoning / extra_body / seed) if rejected
         for _ in range(5):
@@ -327,6 +348,9 @@ def extract(
     client: StructuredExtractionClient | None = None,
     repair_instruction: str | None = None,
     usage_sink: list[dict[str, Any]] | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
+    force_omit_reasoning: bool = False,
 ) -> EPDExtractionResult:
     if document.document_sha256 is None:
         raise ValueError("parsed document must have a content hash")
@@ -345,14 +369,25 @@ def extract(
     request = build_extraction_request(
         document, profile, skill, model_config, repair_instruction=repair_instruction
     )
+    req_payload: dict[str, Any] = {
+        "document": request.document,
+        "profile": request.profile,
+        "skill": request.skill,
+        "model": request.model,
+        "repair_instruction": request.repair_instruction,
+    }
+    runtime_overrides: dict[str, Any] = {}
+    if max_tokens is not None:
+        runtime_overrides["max_tokens"] = max_tokens
+    if reasoning_effort is not None:
+        runtime_overrides["reasoning_effort"] = reasoning_effort
+    if force_omit_reasoning:
+        runtime_overrides["force_omit_reasoning"] = True
+    if runtime_overrides:
+        req_payload["_runtime_overrides"] = runtime_overrides
+
     payload = active_client.extract(
-        request={
-            "document": request.document,
-            "profile": request.profile,
-            "skill": request.skill,
-            "model": request.model,
-            "repair_instruction": request.repair_instruction,
-        },
+        request=req_payload,
         system_prompt=SYSTEM_PROMPT,
     )
     if usage_sink is not None:

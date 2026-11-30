@@ -445,7 +445,7 @@ def generate_capstone_report_from_runs(
                 "median_latency_s": median_lat,
             }
 
-        # Exact GWP value match counts, HITL taxonomy, and safety guardrail precision
+        # Exact GWP value match counts, HITL taxonomy, self-healing telemetry, and safety guardrail precision
         exact_gwp_matches = 0
         gwp_diffs = 0
         gwp_misses = 0
@@ -454,6 +454,18 @@ def generate_capstone_report_from_runs(
         hitl_false_alarms = 0
         autopass_exact = 0
         autopass_diff = 0
+        self_healed_triggered = 0
+        self_healed_recovered = 0
+        self_healing_triggers: Counter[str] = Counter()
+
+        for ext_row in run_exts:
+            sh_events = list((ext_row.get("provenance") or {}).get("self_healing_events") or [])
+            if sh_events:
+                self_healed_triggered += 1
+                if any(bool(ev.get("recovered")) for ev in sh_events):
+                    self_healed_recovered += 1
+                for ev in sh_events:
+                    self_healing_triggers[str(ev.get("trigger") or "unknown")] += 1
 
         for did, doc in docs_by_id.items():
             ext_row = cached_by_doc.get(did)
@@ -639,6 +651,11 @@ def generate_capstone_report_from_runs(
                 "cache_hit_rate": float(telemetry.get("cache_hit_rate") or 0.0),
                 "upstream_providers": list(telemetry.get("upstream_providers") or []),
                 "hitl_taxonomy": dict(hitl_taxonomy.most_common()),
+                "self_healing": {
+                    "triggered_items": self_healed_triggered,
+                    "recovered_items": self_healed_recovered,
+                    "triggers": dict(self_healing_triggers.most_common()),
+                },
                 "safety_audit": {
                     "hitl_caught_errors": hitl_caught_errors,
                     "hitl_false_alarms": hitl_false_alarms,
@@ -719,6 +736,8 @@ def generate_capstone_report_from_runs(
                 "stp_rate_pct",
                 "hitl_flagged",
                 "hitl_rate_pct",
+                "self_healed_triggered",
+                "self_healed_recovered",
                 "overall_precision",
                 "overall_recall",
                 "overall_f1",
@@ -756,6 +775,8 @@ def generate_capstone_report_from_runs(
                     tr["stp_rate_pct"],
                     tr["hitl_flagged"],
                     tr["hitl_rate_pct"],
+                    tr["self_healing"]["triggered_items"],
+                    tr["self_healing"]["recovered_items"],
                     tr["overall_precision"],
                     tr["overall_recall"],
                     tr["overall_f1"],
@@ -910,8 +931,8 @@ def generate_capstone_report_from_runs(
         "",
         "## 1. Executive Model Tier Comparison & Cost-Accuracy Pareto",
         "",
-        "| Tier | Model | Overall F1 | Precision | Recall | Exact GWP | STP Calc | HITL | Total Cost | $/Doc | $/Verified | Cache Hit | Median Lat | Duration |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Tier | Model | Overall F1 | Precision | Recall | Exact GWP | STP Calc | HITL | Self-Healed | Total Cost | $/Doc | $/Verified | Cache Hit | Median Lat | Duration |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for tr in tier_results:
         med_s = f"{tr['median_latency_s']}s" if tr["median_latency_s"] is not None else "NA"
@@ -920,11 +941,18 @@ def generate_capstone_report_from_runs(
             if tr["cost_per_verified_calc_usd"] != "NA"
             else "NA"
         )
+        sh = tr["self_healing"]
+        sh_disp = (
+            f"{sh['recovered_items']}/{sh['triggered_items']}"
+            if sh["triggered_items"] > 0
+            else "0/0"
+        )
         res_lines.append(
             f"| **{tr['tier']}** | `{tr['model_id']}` | **{tr['overall_f1']}** | {tr['overall_precision']} | "
             f"{tr['overall_recall']} | {tr['exact_gwp_matches']}/{tr['gt_evaluated_docs']} | "
             f"{tr['supplier_specific_calculated']}/{tr['items_total']} ({tr['stp_rate_pct']:.1f}%) | "
             f"{tr['hitl_flagged']}/{tr['items_total']} ({tr['hitl_rate_pct']:.1f}%) | "
+            f"{sh_disp} | "
             f"${Decimal(tr['total_cost_usd']):.4f} | ${Decimal(tr['cost_per_doc_usd']):.4f} | "
             f"{cost_v} | {tr['cache_hit_rate'] * 100:.1f}% | {med_s} | {_fmt_duration(tr['duration_s'])} |"
         )
@@ -1091,6 +1119,17 @@ def generate_capstone_report_from_runs(
     else:
         disc_lines.append(
             "- **Provenance-Gated HITL Governance:** Every extraction in the selected run(s) satisfied strict citation grounding, boundary completeness, and deterministic unit conversion checks with zero HITL escalations."
+        )
+
+    total_sh_trig = sum(tr["self_healing"]["triggered_items"] for tr in tier_results)
+    total_sh_rec = sum(tr["self_healing"]["recovered_items"] for tr in tier_results)
+    if total_sh_trig > 0:
+        sh_triggers_agg: Counter[str] = Counter()
+        for tr in tier_results:
+            sh_triggers_agg.update(tr["self_healing"]["triggers"])
+        trig_str = ", ".join(f"`{k}` ({v})" for k, v in sh_triggers_agg.most_common())
+        disc_lines.append(
+            f"- **Audited Self-Healing Extraction Recovery:** Adaptive parameter self-healing triggered on **{total_sh_trig}** document(s) ({trig_str}) and recovered **{total_sh_rec}/{total_sh_trig}** automatically into fully provenance-verified calculations without human intervention, while leaving all explicit non-retryable uncertainties untouched."
         )
 
     max_cache_tr = max(tier_results, key=lambda t: t["cache_hit_rate"])

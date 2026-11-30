@@ -1590,11 +1590,15 @@ def test_step2_generalizable_fixes_units_modules_reasoning_and_vlm_tables(tmp_pa
     )
     assert agg[0] == expected_sum
 
-    # 4. OpenRouter reasoning-effort cap prevents reasoning-token starvation on thinking models
+    # 4. OpenRouter reasoning-effort cap: qwen3 & gpt-5 default to 'low'; deepseek & gemini omit default cap
     ds_body = _build_openrouter_extra_body("deepseek/deepseek-v4.1-flash-1017:floor", None)
-    assert ds_body == {"usage": {"include": True}, "reasoning": {"effort": "low"}}
+    assert ds_body == {"usage": {"include": True}}
     qwen_body = _build_openrouter_extra_body("qwen/qwen3.5-flash-02-23:floor", None)
     assert qwen_body == {"usage": {"include": True}, "reasoning": {"effort": "low"}}
+    qwen_omitted = _build_openrouter_extra_body(
+        "qwen/qwen3.5-flash-02-23:floor", None, force_omit_reasoning=True
+    )
+    assert qwen_omitted == {"usage": {"include": True}}
     gpt5_body = _build_openrouter_extra_body("openai/gpt-5-nano:floor", None)
     assert gpt5_body == {"usage": {"include": True}, "reasoning": {"effort": "low"}}
     gem_body = _build_openrouter_extra_body("google/gemini-4-argon:floor", None)
@@ -1774,3 +1778,208 @@ def test_step5_run_scoped_capstone_report_figures_and_no_cross_run_aggregation(
     # Per-doc latency persisted by v2_runner
     exts_a = db.list_run_extractions(rid_a)
     assert "latency_s" in exts_a[0]["provenance"]
+
+
+def test_self_healing_truncation_empty_skeleton_and_short_ton(tmp_path: Path) -> None:
+    import csv as _csv
+
+    import pymupdf
+    from src.calculator.units import convert_activity, map_unit
+    from src.evaluation.modes import generate_capstone_report_from_runs
+
+    # 1. Exact NIST US short ton unit support (2000 lb = 907.18474 kg)
+    assert map_unit("short ton").canonical == "short_ton"
+    assert map_unit("us tons").canonical == "short_ton"
+    assert convert_activity(Decimal("1"), "short ton", "kg") == Decimal("907.18474")
+    assert convert_activity(Decimal("14"), "short ton", "kg") == Decimal("12700.58636")
+
+    # 2. Build 3 test EPDs: (a) truncation -> heals at 32768, (b) empty skeleton -> heals, (c) explicit AMBIGUOUS_VARIANT -> stops immediately
+    db = HarnessDB(tmp_path / "self_heal.db")
+    doc_ids: dict[str, tuple[str, str]] = {}
+    for key in ("trunc", "empty", "ambig"):
+        p = tmp_path / f"{key}.pdf"
+        pdf_doc = pymupdf.open()
+        pg = pdf_doc.new_page()
+        pg.insert_text(
+            (72, 72),
+            f"Environmental Product Declaration\nProduct {key}\nDeclared unit: 1 kg\nLifecycle Module A1-A3 GWP-total: 15.0 kg CO2e/kg",
+        )
+        pdf_doc.save(p)
+        pdf_doc.close()
+        ing = ingest_file_to_db(p, db, parser_choice="pymupdf")
+        db.update_document_category(ing.document_id, "metal_mineral_plastic_glass")
+        db.upsert_ground_truth(
+            document_id=ing.document_id,
+            annotator="pcfbench",
+            category="metal_mineral_plastic_glass",
+            expected={"gwp_value": "15", "gwp_unit": "kg_CO2e/kg"},
+        )
+        doc_ids[key] = (ing.document_id, ing.sha256)
+
+    lcsv = tmp_path / "sh_ledger.csv"
+    lcsv.write_text(
+        "item_id,description,supplier,purchase_date,quantity,unit,unit_price,total_price,currency,eeio_sector,linked_document_id\n"
+        f"SH-TRUNC,Aluminium Billet Trunc,SOMET,2026-05-14,2,short ton,3120.00,6240.00,USD,USEEIO-331313,{doc_ids['trunc'][0]}\n"
+        f"SH-EMPTY,Aluminium Billet Empty,SOMET,2026-05-15,1000,kg,3.12,3120.00,USD,USEEIO-331313,{doc_ids['empty'][0]}\n"
+        f"SH-AMBIG,Aluminium Billet Ambig,SOMET,2026-05-16,1000,kg,3.12,3120.00,USD,USEEIO-331313,{doc_ids['ambig'][0]}\n",
+        encoding="utf-8",
+    )
+    db.replace_ledger_items("default", load_flexible_ledger(lcsv).items)
+
+    observed_overrides: dict[str, list[dict]] = {"trunc": [], "empty": [], "ambig": []}
+
+    def _valid_payload(doc_id: str, doc_sha: str, key: str) -> dict:
+        return {
+            "report_title": f"Product {key} EPD",
+            "product_variants": [
+                {"variant_id": "v1", "product_name_raw": f"Product {key}", "citation_ids": ["c1"]}
+            ],
+            "declared_units": [
+                {
+                    "raw_text": "1 kg",
+                    "quantity_raw": "1",
+                    "quantity": "1",
+                    "canonical_unit": "kg",
+                    "unit_mapping_status": "mapped",
+                    "functional_or_declared": "declared",
+                    "epistemic_status": "reported",
+                    "citation_ids": ["c1"],
+                }
+            ],
+            "lifecycle_values": [
+                {
+                    "value_id": "val-1",
+                    "indicator_raw": "GWP-total",
+                    "indicator_canonical": "GWP-total",
+                    "module_raw": "A1-A3",
+                    "module_canonical": "A1-A3",
+                    "value_raw": "15.0",
+                    "value": "15.0",
+                    "unit_raw": "kg CO2e/kg",
+                    "unit_canonical": "kg_CO2e/kg",
+                    "product_variant_id": "v1",
+                    "scenario_id": "scen-1",
+                    "reported_method": "EN 15804+A2",
+                    "boundary_raw": "cradle_to_gate",
+                    "citation_ids": ["c1"],
+                    "mapping_status": "mapped",
+                    "epistemic_status": "reported",
+                }
+            ],
+            "citations": [
+                {
+                    "citation_id": "c1",
+                    "document_id": doc_id,
+                    "document_sha256": doc_sha,
+                    "source_artifact_id": "a1",
+                    "page_number": 1,
+                    "element_id": "p1-b0",
+                    "text_excerpt": "Declared unit: 1 kg\nLifecycle Module A1-A3 GWP-total: 15.0 kg CO2e/kg",
+                }
+            ],
+            "uncertainties": [],
+            "composite_confidence": "0.96",
+            "validation_status": "needs_review",
+        }
+
+    class _HealingTestClient:
+        def __init__(self, key: str, doc_id: str, doc_sha: str) -> None:
+            self.key = key
+            self.doc_id = doc_id
+            self.doc_sha = doc_sha
+            self.calls = 0
+
+        def extract(self, *, request: dict, system_prompt: str) -> dict:
+            _ = system_prompt
+            self.calls += 1
+            observed_overrides[self.key].append(dict(request.get("_runtime_overrides") or {}))
+            if self.key == "trunc" and self.calls == 1:
+                raise RuntimeError("The output is incomplete due to a max_tokens length limit.")
+            if self.key == "empty" and self.calls == 1:
+                return {
+                    "report_title": "Product empty EPD",
+                    "product_variants": [],
+                    "declared_units": [],
+                    "lifecycle_values": [],
+                    "citations": [],
+                    "uncertainties": [],
+                    "composite_confidence": "0.20",
+                    "validation_status": "needs_review",
+                }
+            if self.key == "ambig":
+                return {
+                    "report_title": "Product ambig EPD",
+                    "product_variants": [],
+                    "declared_units": [],
+                    "lifecycle_values": [],
+                    "citations": [],
+                    "uncertainties": [
+                        {
+                            "code": "AMBIGUOUS_VARIANT",
+                            "severity": "high",
+                            "message": "Multiple product variants present.",
+                            "affected_field_paths": ["/product_variants"],
+                            "citation_ids": [],
+                        }
+                    ],
+                    "composite_confidence": "0.30",
+                    "validation_status": "needs_review",
+                }
+            return _valid_payload(self.doc_id, self.doc_sha, self.key)
+
+    def _factory(doc_row: dict) -> _HealingTestClient:
+        did = doc_row["document_id"]
+        for k, (tid, tsha) in doc_ids.items():
+            if tid == did:
+                return _HealingTestClient(k, tid, tsha)
+        raise AssertionError("Unexpected doc")
+
+    summary = run_v2_pipeline(
+        db,
+        RunConfig(
+            project_id="default",
+            mode="capstone",
+            model_tier="budget",
+            model_provider="offline",
+            model_id="qwen/qwen3.5-flash-02-23:floor",
+            enable_chart_vlm=False,
+            enable_decision_router=False,
+        ),
+        client_factory=_factory,
+    )
+    assert summary["supplier_specific_calculated"] == 2
+    assert summary["hitl_flagged"] == 1
+
+    # Verify runtime parameter escalations
+    assert observed_overrides["trunc"][0]["max_tokens"] == 16384
+    assert observed_overrides["trunc"][1]["max_tokens"] == 32768
+    assert observed_overrides["empty"][0]["max_tokens"] == 16384
+    assert observed_overrides["empty"][1]["max_tokens"] == 24576
+    assert observed_overrides["empty"][1]["force_omit_reasoning"] is True
+    # Safety stop: AMBIGUOUS_VARIANT never retried!
+    assert len(observed_overrides["ambig"]) == 1
+
+    # Verify short ton calculation succeeded on SH-TRUNC: 2 short ton * 907.18474 kg * 15 kg_CO2e/kg = 27215.5422 kg CO2e
+    calcs = {
+        c["ledger_item_id"]: c
+        for c in db.list_run_calculations(summary["run_id"])
+        if c["method"] == "supplier_specific"
+    }
+    assert Decimal(calcs["SH-TRUNC"]["total_kg_co2e"]) == Decimal("2") * Decimal("907.18474") * Decimal("15.0")
+
+    # Verify self_healing_events persisted in provenance and surfaced in Capstone report
+    exts = {e["ledger_item_id"]: e for e in db.list_run_extractions(summary["run_id"])}
+    assert exts["SH-TRUNC"]["provenance"]["self_healing_events"][0]["trigger"] == "max_tokens_truncation"
+    assert exts["SH-TRUNC"]["provenance"]["self_healing_events"][0]["recovered"] is True
+    assert exts["SH-EMPTY"]["provenance"]["self_healing_events"][0]["trigger"] == "empty_skeleton"
+    assert exts["SH-EMPTY"]["provenance"]["self_healing_events"][0]["recovered"] is True
+    assert exts["SH-AMBIG"]["provenance"]["self_healing_events"] == []
+
+    rep_dir = tmp_path / "sh_report"
+    generate_capstone_report_from_runs(db, run_ids=[summary["run_id"]], output_dir=rep_dir)
+    with (rep_dir / "capstone_tier_summary.csv").open(encoding="utf-8") as fh:
+        row = next(_csv.DictReader(fh))
+    assert row["self_healed_triggered"] == "2"
+    assert row["self_healed_recovered"] == "2"
+    assert "2/2" in (rep_dir / "results.md").read_text(encoding="utf-8")
+    assert "Self-Healing Extraction Recovery" in (rep_dir / "discussion.md").read_text(encoding="utf-8")

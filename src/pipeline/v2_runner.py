@@ -17,7 +17,12 @@ from ..calculator.eeio import calculate_spend_baseline, load_eeio_table, match_e
 from ..calculator.engine import calculate_line
 from ..calculator.units import DECIMAL_PRECISION, UnitRegistry, convert_activity, map_unit
 from ..exceptions import CalculatorError, calculation_error
-from ..extraction.client import StructuredExtractionClient, extract
+from ..extraction.client import (
+    DEFAULT_EXTRACTION_MAX_TOKENS,
+    StructuredExtractionClient,
+    _is_reasoning_model_id,
+    extract,
+)
 from ..extraction.profiles import ExtractionProfile
 from ..extraction.skills import (
     KNOWN_EPD_FAMILY_SKILLS,
@@ -1660,9 +1665,31 @@ def _extract_and_judge_item(
     theta_str = "0.0"
     triage_state = "NEEDS_REVIEW"
     attempt_usages: list[dict[str, Any]] = []
+    self_healing_events: list[dict[str, Any]] = []
+
+    base_attempts = max(config.max_repair_attempts, 1)
+    max_allowed_attempts = base_attempts
+    healing_extra_granted = False
+    cur_max_tokens = DEFAULT_EXTRACTION_MAX_TOKENS
+    cur_reasoning_override: str | None = None
+    cur_force_omit_reasoning = False
     kie_t0 = time.perf_counter()
 
-    for attempt in range(1, max(config.max_repair_attempts, 1) + 1):
+    def _effective_reasoning() -> str | None:
+        if cur_force_omit_reasoning:
+            return None
+        if cur_reasoning_override is not None:
+            return cur_reasoning_override
+        if model_cfg.reasoning_effort is not None:
+            return model_cfg.reasoning_effort
+        if _is_reasoning_model_id(model_cfg.model_id):
+            return "low"
+        return None
+
+    attempt = 0
+    while attempt < max_allowed_attempts:
+        attempt += 1
+        usage_before = len(attempt_usages)
         try:
             extraction_result = extract(
                 parsed_doc,
@@ -1672,10 +1699,45 @@ def _extract_and_judge_item(
                 client=client,
                 repair_instruction=repair_instruction,
                 usage_sink=attempt_usages,
+                max_tokens=cur_max_tokens,
+                reasoning_effort=cur_reasoning_override,
+                force_omit_reasoning=cur_force_omit_reasoning,
             )
         except Exception as exc:
             reasons = [f"Extraction attempt {attempt} failed: {exc}"]
-            repair_instruction = f"Fix extraction error: {exc}. {hint_parts[0]}"
+            err_low = str(exc).casefold()
+            is_trunc = any(
+                tok in err_low for tok in ("max_tokens", "length limit", "lengthfinishreason")
+            )
+            if is_trunc and cur_max_tokens < 32768:
+                old_params = {
+                    "max_tokens": cur_max_tokens,
+                    "reasoning_effort": _effective_reasoning(),
+                }
+                cur_max_tokens = 32768
+                new_params = {
+                    "max_tokens": cur_max_tokens,
+                    "reasoning_effort": _effective_reasoning(),
+                }
+                self_healing_events.append(
+                    {
+                        "attempt": attempt,
+                        "trigger": "max_tokens_truncation",
+                        "old_params": old_params,
+                        "new_params": new_params,
+                        "recovered": False,
+                    }
+                )
+                if not healing_extra_granted:
+                    max_allowed_attempts = base_attempts + 1
+                    healing_extra_granted = True
+                repair_instruction = (
+                    "Previous attempt was truncated by max_tokens. Keep text_excerpt concise "
+                    "(minimal verbatim table row only) and omit non-GWP indicators so the complete "
+                    f"structured JSON fits cleanly. {hint_parts[0]}"
+                )
+            else:
+                repair_instruction = f"Fix extraction error: {exc}. {hint_parts[0]}"
             continue
 
         assessment = _assess_provenance(
@@ -1702,18 +1764,69 @@ def _extract_and_judge_item(
         triage_state = decision.state
         if judge_passed:
             reasons = list(assessment.soft_notes)
+            for ev in self_healing_events:
+                ev["recovered"] = True
             break
         reasons = list(assessment.hard_issues) + [
             f"{c.criterion_id} ({c.status}): {c.critique}"
             for c in j_res.criteria
             if c.status != "pass"
         ]
-        # Stop immediately on non-retryable boundary mismatches, declared ambiguities, or pause
-        if (
-            not j_res.retryable
-            or _has_non_retryable_uncertainty(extraction_result)
-            or (pause_event is not None and pause_event.is_set())
+        # Never retry explicit non-retryable uncertainties (e.g., AMBIGUOUS_VARIANT, MISSING_SOURCE_CITATION) or pause
+        if _has_non_retryable_uncertainty(extraction_result) or (
+            pause_event is not None and pause_event.is_set()
         ):
+            break
+
+        # Check audited self-healing triggers (reasoning starvation / silent empty skeleton) before j_res.retryable stop
+        latest_usage = attempt_usages[-1] if len(attempt_usages) > usage_before else None
+        comp_tok = int((latest_usage or {}).get("completion_tokens") or 0)
+        reas_tok = int((latest_usage or {}).get("reasoning_tokens") or 0)
+        is_starved = (
+            not extraction_result.lifecycle_values
+            and comp_tok >= 500
+            and (reas_tok / comp_tok) >= 0.80
+        )
+        is_silent_empty = (
+            not extraction_result.lifecycle_values and not extraction_result.uncertainties
+        )
+
+        if (is_starved or is_silent_empty) and attempt < base_attempts + 1:
+            old_eff = _effective_reasoning()
+            old_params = {"max_tokens": cur_max_tokens, "reasoning_effort": old_eff}
+            trigger_name = "reasoning_starvation" if is_starved else "empty_skeleton"
+            if old_eff == "low":
+                cur_force_omit_reasoning = True
+                cur_reasoning_override = None
+            elif is_starved:
+                cur_force_omit_reasoning = False
+                cur_reasoning_override = "medium"
+            cur_max_tokens = max(cur_max_tokens, 24576)
+            new_params = {
+                "max_tokens": cur_max_tokens,
+                "reasoning_effort": _effective_reasoning(),
+            }
+            self_healing_events.append(
+                {
+                    "attempt": attempt,
+                    "trigger": trigger_name,
+                    "old_params": old_params,
+                    "new_params": new_params,
+                    "recovered": False,
+                }
+            )
+            if not healing_extra_granted:
+                max_allowed_attempts = base_attempts + 1
+                healing_extra_granted = True
+            repair_instruction = (
+                "Previous attempt returned empty lifecycle_values without declaring any uncertainty. "
+                "Extract all cradle-to-gate GWP claims with verbatim citations directly from the "
+                "environmental impact table, or explicitly report an uncertainty code if absent. "
+                f"{hint_parts[0]}"
+            )
+            continue
+
+        if not j_res.retryable:
             break
         if extraction_result.lifecycle_values and all(
             _v2_module_bucket(c, allow_manufacturing=(category == "it_equipment_pcf"))
@@ -1732,6 +1845,7 @@ def _extract_and_judge_item(
         "resolved_category": category,
         "category_routing_meta": category_routing_meta,
         "attempt_usages": attempt_usages,
+        "self_healing_events": self_healing_events,
         "latency_s": latency_s,
         "extraction_result": extraction_result,
         "judge_passed": judge_passed,
@@ -2159,6 +2273,7 @@ def run_v2_pipeline(
                 "skill_sha256": skill.sha256,
                 "chart_findings": doc_row.get("chart_findings", []),
                 "llm_usage": item_usages,
+                "self_healing_events": list(result.get("self_healing_events") or []),
                 "latency_s": float(result.get("latency_s") or 0.0),
                 **cat_routing_meta,
             },
