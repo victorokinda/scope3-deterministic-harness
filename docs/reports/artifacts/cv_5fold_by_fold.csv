@@ -1,0 +1,7 @@
+Fold,Total EPDs,Iter 4b Passed,Iter 4b Rate,Iter 5 Passed,Iter 5 Rate,Iter 6 Passed,Iter 6 Rate
+fold_0,20,12,60.0%,11,55.0%,11,55.0%
+fold_1,20,9,45.0%,8,40.0%,9,45.0%
+fold_2,19,10,52.6%,11,57.9%,11,57.9%
+fold_3,19,10,52.6%,11,57.9%,11,57.9%
+fold_4,19,9,47.4%,9,47.4%,10,52.6%
+Total / Mean,97,50,51.5%,50,51.6%,52,53.7%

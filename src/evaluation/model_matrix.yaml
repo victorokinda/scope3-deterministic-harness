@@ -1,3 +1,0 @@
-# Populate with explicit immutable IDs before any model-backed evaluation.
-# Synthetic offline fixture evaluation does not invoke models and does not use this matrix.
-{"models": {}}

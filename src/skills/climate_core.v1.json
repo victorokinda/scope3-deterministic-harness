@@ -1,7 +1,33 @@
 {
   "skill_id": "climate_core",
-  "version": "1.0.0",
-  "shared_rules": ["evidence before mapping", "preserve raw claims", "no arithmetic", "explicit epistemic status", "abstain on ambiguity"],
-  "prohibited_inferences": ["invented citation", "unit conversion", "module summation", "implicit product or scenario selection"],
-  "abstentions": ["MISSING_SOURCE_CITATION", "NUMBER_FORMAT_AMBIGUOUS", "TABLE_CELL_LINK_UNCERTAIN", "LOW_CONFIDENCE"]
+  "version": "1.0.2",
+  "shared_rules": [
+    "define output before reading the results table (Guide §1): match indicator, life-cycle boundary, and declared unit to the stated reporting purpose; keep output concise and scoped to target rows only",
+    "evidence before mapping: capture programme/PCR edition, method, indicator, boundary, and declared unit verbatim",
+    "for cradle-to-gate targets, extract ONLY GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit GWP-biogenic/GWP-luluc unless GWP-total is missing (Guide §5.1) and omit B/C/D/Downstream rows unless requested",
+    "map disaggregated stage columns faithfully: Upstream->A1, A2->A2, Core->A3; NEVER label an Upstream-only or Core-only column as A1-A3 (use A1-A3 only when the source column itself spans A1-A3)",
+    "preserve raw numeric strings verbatim (scientific notation, decimal commas, negative signs); keep text_excerpt short and verbatim containing value_raw",
+    "keep MND/INA/MNR strictly distinct from zero; never double-count A1-A3 subtotal with A1/A2/A3; never merge Module D into A-C",
+    "no arithmetic or unit conversion in-model; extract documented density, grammage, or unit mass as conversion_properties",
+    "explicit epistemic status (reported vs calculated vs unavailable) and abstain on ambiguity"
+  ],
+  "prohibited_inferences": [
+    "invented citation",
+    "unit conversion",
+    "module summation",
+    "labeling Upstream-only or Core-only column as A1-A3",
+    "double-counting A1-A3 subtotal with its A1/A2/A3 components",
+    "merging Module D into A-C results",
+    "deriving GWP-GHG by subtracting full GWP-biogenic (which removes biogenic CH4)",
+    "coercing MND/INA/MNR to zero",
+    "implicit product or scenario selection"
+  ],
+  "abstentions": [
+    "MISSING_SOURCE_CITATION",
+    "NUMBER_FORMAT_AMBIGUOUS",
+    "TABLE_CELL_LINK_UNCERTAIN",
+    "LOW_CONFIDENCE",
+    "BOUNDARY_OR_PURPOSE_UNSPECIFIED",
+    "GWP_GHG_UNAVAILABLE_WITHOUT_FALLBACK"
+  ]
 }

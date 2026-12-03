@@ -1,16 +1,69 @@
 {
+  "supported_categories": [
+    "construction_epd"
+  ],
+  "supported_methods": [
+    "EN 15804",
+    "ISO 14025",
+    "EN 16757",
+    "EN 16485",
+    "IES GPI 5"
+  ],
+  "standard_versions": [
+    "EN 15804+A1",
+    "EN 15804+A2",
+    "ISO 14025 as reported"
+  ],
+  "terminology_rules": [
+    "retain standard/PCR edition, declared unit, mix/strength class (concrete EN 16757), and physical properties verbatim",
+    "for timber/wood (EN 16485) and steel with packaging, retain declared product and packaging biogenic carbon content verbatim",
+    "preserve raw numeric strings verbatim and ensure value_raw appears verbatim in text_excerpt"
+  ],
+  "indicator_rules": [
+    "distinguish and extract GWP-total, GWP-fossil, GWP-biogenic, GWP-luluc, and GWP-GHG/GWP-IOBC separately (select per reporting purpose: EN 15804+A2 tender=GWP-total, Boverket=GWP-GHG/GWP-IOBC, RICS §6.3.5=GWP-total with separate sequestered carbon, fossil-component=GWP-fossil)",
+    "do not map A1 GWP to A2 GWP-total without evidence and never double-count A1-A3 subtotal with A1/A2/A3 components",
+    "keep Module D strictly separate from A-C totals and preserve MND/INA/MNR without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "never choose among variants without explicit evidence",
+    "keep scenarios, stages (A1-A3, A4-A5, B, C1-C4), and Module D separate"
+  ],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "INDICATOR_UNCLEAR",
+    "UNIT_UNPARSEABLE",
+    "TABLE_CELL_LINK_UNCERTAIN"
+  ],
+  "examples": [
+    "combined A1-A3 remains distinct from A1/A2/A3 rows",
+    "steel wire TW1061T (1,000 kg) reports A1-A3 GWP-total=3030, GWP-fossil=3050, GWP-GHG=3070 kg CO2e; retain all rows verbatim and keep Module D separate"
+  ],
+  "prohibited_inferences": [
+    "sum lifecycle modules",
+    "substitute GWP sub-indicator",
+    "infer missing physical property",
+    "merge Module D into A-C totals"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "clean-a1-a3",
+    "disaggregated-a1-a2-a3",
+    "density-grammage-bridge"
+  ],
   "skill_id": "construction_epd",
-  "version": "1.0.0",
-  "supported_categories": ["construction_epd"],
-  "supported_methods": ["EN 15804", "ISO 14025"],
-  "standard_versions": ["EN 15804+A1", "EN 15804+A2", "ISO 14025 as reported"],
-  "terminology_rules": ["retain standard edition", "retain declared unit", "retain physical properties as stated"],
-  "indicator_rules": ["distinguish GWP-total, fossil, biogenic, luluc", "do not map A1 GWP to A2 GWP-total without evidence"],
-  "field_selection": ["report_title", "manufacturer", "product_variants", "declared_units", "conversion_properties", "lifecycle_values"],
-  "variant_scenario_rules": ["never choose among variants without explicit evidence", "keep scenarios separate"],
-  "abstentions": ["AMBIGUOUS_VARIANT", "INDICATOR_UNCLEAR", "UNIT_UNPARSEABLE", "TABLE_CELL_LINK_UNCERTAIN"],
-  "examples": ["combined A1-A3 remains distinct from A1/A2/A3 rows"],
-  "prohibited_inferences": ["sum lifecycle modules", "substitute GWP sub-indicator", "infer missing physical property"],
-  "judge_rubric": ["source integrity", "claim support", "boundary and unit grounding", "variable fidelity", "distinction"],
-  "regression_fixture_ids": ["clean-a1-a3", "disaggregated-a1-a2-a3", "density-grammage-bridge"]
+  "version": "1.0.1"
 }

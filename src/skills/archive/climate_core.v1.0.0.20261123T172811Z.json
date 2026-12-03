@@ -1,0 +1,7 @@
+{
+  "skill_id": "climate_core",
+  "version": "1.0.0",
+  "shared_rules": ["evidence before mapping", "preserve raw claims", "no arithmetic", "explicit epistemic status", "abstain on ambiguity"],
+  "prohibited_inferences": ["invented citation", "unit conversion", "module summation", "implicit product or scenario selection"],
+  "abstentions": ["MISSING_SOURCE_CITATION", "NUMBER_FORMAT_AMBIGUOUS", "TABLE_CELL_LINK_UNCERTAIN", "LOW_CONFIDENCE"]
+}

@@ -1,0 +1,32 @@
+{
+  "skill_id": "climate_core",
+  "version": "1.0.1",
+  "shared_rules": [
+    "evidence before mapping: capture programme/PCR edition, method, time horizon, indicator, boundary, and declared unit verbatim",
+    "match indicator, life-cycle boundary, and unit to the stated reporting purpose; if unspecified, retain all reported values and leave selection open",
+    "extract all reported GWP rows separately (GWP-total, GWP-fossil, GWP-biogenic, GWP-luluc, GWP-GHG/GWP-IOBC) with signed values preserved",
+    "preserve raw numeric strings verbatim (including scientific notation and negative signs); value_raw MUST appear verbatim inside its cited text_excerpt",
+    "keep MND/INA/MNR (not declared / not relevant) strictly distinct from zero",
+    "keep combined A1-A3 subtotal separate from disaggregated A1/A2/A3 (Upstream/Core) and never double-count; keep Downstream, C1-C4, Module D, and all-stage Total separate",
+    "no arithmetic or unit conversion in-model; extract documented product-specific density, grammage, or unit mass as conversion_properties",
+    "explicit epistemic status (reported vs calculated vs unavailable) and abstain on ambiguity"
+  ],
+  "prohibited_inferences": [
+    "invented citation",
+    "unit conversion",
+    "module summation",
+    "double-counting A1-A3 subtotal with its A1/A2/A3 components",
+    "merging Module D into A-C results",
+    "deriving GWP-GHG by subtracting full GWP-biogenic (which removes biogenic CH4)",
+    "coercing MND/INA/MNR to zero",
+    "implicit product or scenario selection"
+  ],
+  "abstentions": [
+    "MISSING_SOURCE_CITATION",
+    "NUMBER_FORMAT_AMBIGUOUS",
+    "TABLE_CELL_LINK_UNCERTAIN",
+    "LOW_CONFIDENCE",
+    "BOUNDARY_OR_PURPOSE_UNSPECIFIED",
+    "GWP_GHG_UNAVAILABLE_WITHOUT_FALLBACK"
+  ]
+}

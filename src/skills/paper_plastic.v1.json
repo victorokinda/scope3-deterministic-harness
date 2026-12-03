@@ -1,0 +1,71 @@
+{
+  "supported_categories": [
+    "construction_epd",
+    "paper_plastic"
+  ],
+  "supported_methods": [
+    "EN 15804",
+    "ISO 14025",
+    "EN 16485"
+  ],
+  "standard_versions": [
+    "EN 15804+A1",
+    "EN 15804+A2",
+    "ISO 14025 as reported",
+    "EN 16485 as reported"
+  ],
+  "terminology_rules": [
+    "retain declared unit and PCR/EN 16485 edition verbatim (1 kg, 1 tonne, 1 m2, 1000 units)",
+    "extract documented grammage (g/m2 or kg/m2), density, or unit weight verbatim as conversion_properties whenever declared unit is area or piece",
+    "for paper, board, and wood-based products, retain declared product and packaging biogenic carbon content alongside climate rows",
+    "preserve raw numeric spelling verbatim and ensure value_raw appears verbatim in text_excerpt"
+  ],
+  "indicator_rules": [
+    "prefer GWP-fossil over GWP-total/biogenic/luluc for A1-A3 (Upstream + Core) cradle-to-gate",
+    "extract ONLY cradle-to-gate (Upstream/A1, A2, Core/A3, or combined A1-A3) rows for GWP-fossil and GWP-total (plus GWP-GHG/GWP-IOBC if explicitly shown); omit B/C/D/Downstream and biogenic/luluc rows unless GWP-total is missing",
+    "preserve negative A1-A3 biogenic carbon storage signs verbatim (critical for paper/board/wood under EN 16485 and RICS §6.3.5)",
+    "preserve explicit MND/INA/MNR entries without zero-coercion"
+  ],
+  "field_selection": [
+    "report_title",
+    "manufacturer",
+    "product_variants",
+    "declared_units",
+    "conversion_properties",
+    "lifecycle_values"
+  ],
+  "variant_scenario_rules": [
+    "match exact resin grade, recycled content, or board grammage requested",
+    "keep A1-A3 cradle-to-gate distinct from Downstream, C1-C4 end-of-life biogenic release, Total, and Module D",
+    "map Upstream->A1 and Core->A3 (NEVER label an Upstream-only or Core-only cell as A1-A3); never double-count A1-A3 subtotal with A1/A2/A3 and keep Module D excluded",
+    "include consumer packaging (product container) when in cradle-to-gate scope; exclude distribution packaging (pallets/shrink-wrap), use phase, and end-of-life"
+  ],
+  "abstentions": [
+    "AMBIGUOUS_VARIANT",
+    "INDICATOR_UNCLEAR",
+    "UNIT_UNPARSEABLE"
+  ],
+  "examples": [
+    "PET resin pellets declared per 1 kg or 1 tonne must keep exact raw unit and numeric spelling",
+    "paperboard with negative A1-A3 GWP-biogenic must retain signed biogenic, fossil, luluc, total, and C1-C4 values separately"
+  ],
+  "prohibited_inferences": [
+    "sum modules in-model",
+    "apply grammage conversion in-model",
+    "drop negative biogenic signs",
+    "merge Module D into A-C totals"
+  ],
+  "judge_rubric": [
+    "source integrity",
+    "claim support",
+    "boundary and unit grounding",
+    "variable fidelity",
+    "distinction"
+  ],
+  "regression_fixture_ids": [
+    "clean-a1-a3",
+    "density-grammage-bridge"
+  ],
+  "skill_id": "paper_plastic",
+  "version": "1.0.2"
+}

@@ -1,0 +1,203 @@
+{
+  "dataset_id": "useeio-v2.0.1-411-curated",
+  "source": "US EPA Supply Chain Greenhouse Gas Emission Factors v1.3 (USEEIO v2.0.1-411, cradle-to-gate, 2022 USD)",
+  "reference_year": 2022,
+  "currency": "USD",
+  "geography": "US",
+  "boundary_status": "cradle_to_gate",
+  "factor_unit": "kg_CO2e/USD",
+  "factors": [
+    {
+      "factor_id": "USEEIO-327320",
+      "sector_code": "327320",
+      "sector_name": "Ready-mix concrete manufacturing",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "1.148",
+      "keywords": ["concrete", "ready-mix", "cement", "slab", "foundation", "precast", "mortar"]
+    },
+    {
+      "factor_id": "USEEIO-331110",
+      "sector_code": "331110",
+      "sector_name": "Iron and steel mills and ferroalloy manufacturing",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "1.274",
+      "keywords": ["steel", "rebar", "structural steel", "beam", "girder", "iron", "ferrous"]
+    },
+    {
+      "factor_id": "USEEIO-331313",
+      "sector_code": "331313",
+      "sector_name": "Alumina refining and primary aluminum production",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.912",
+      "keywords": ["aluminum", "aluminium", "busway", "extrusions", "cladding"]
+    },
+    {
+      "factor_id": "USEEIO-331420",
+      "sector_code": "331420",
+      "sector_name": "Copper rolling, drawing, extruding, and alloying",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.521",
+      "keywords": ["copper", "cable", "wiring", "conductor", "busbar"]
+    },
+    {
+      "factor_id": "USEEIO-327993",
+      "sector_code": "327993",
+      "sector_name": "Mineral wool and insulation manufacturing",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.584",
+      "keywords": ["insulation", "mineral wool", "fiberglass", "rockwool", "foam board", "gypsum", "drywall"]
+    },
+    {
+      "factor_id": "USEEIO-327211",
+      "sector_code": "327211",
+      "sector_name": "Flat glass manufacturing",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.682",
+      "keywords": ["glass", "glazing", "curtain wall", "window"]
+    },
+    {
+      "factor_id": "USEEIO-333415",
+      "sector_code": "333415",
+      "sector_name": "Air-conditioning and warm air heating equipment (HVAC/chillers)",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.312",
+      "keywords": ["hvac", "chiller", "cooling", "air handler", "crah", "crac", "heat exchanger"]
+    },
+    {
+      "factor_id": "USEEIO-335311",
+      "sector_code": "335311",
+      "sector_name": "Power, distribution, and specialty transformer / switchgear manufacturing",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.368",
+      "keywords": ["transformer", "switchgear", "pdu", "breaker", "panelboard", "generator", "ups"]
+    },
+    {
+      "factor_id": "USEEIO-334111",
+      "sector_code": "334111",
+      "sector_name": "Electronic computer manufacturing (servers & workstations)",
+      "category": "it_equipment_pcf",
+      "kg_co2e_per_usd": "0.194",
+      "keywords": ["server", "rack server", "blade", "workstation", "laptop", "notebook", "desktop", "compute", "gpu", "latitude", "inspiron", "macbook", "thinkpad", "thinksystem", "thinkcentre", "ideapad", "ideacentre"]
+    },
+    {
+      "factor_id": "USEEIO-334112",
+      "sector_code": "334112",
+      "sector_name": "Computer storage device manufacturing",
+      "category": "it_equipment_pcf",
+      "kg_co2e_per_usd": "0.215",
+      "keywords": ["storage", "ssd", "hdd", "nvme", "san", "nas", "disk array"]
+    },
+    {
+      "factor_id": "USEEIO-334210",
+      "sector_code": "334210",
+      "sector_name": "Telephone and networking apparatus manufacturing",
+      "category": "it_equipment_pcf",
+      "kg_co2e_per_usd": "0.186",
+      "keywords": ["switch", "router", "firewall", "network", "transceiver", "access point", "gateway"]
+    },
+    {
+      "factor_id": "USEEIO-334118",
+      "sector_code": "334118",
+      "sector_name": "Computer terminal and other computer peripheral equipment",
+      "category": "it_equipment_pcf",
+      "kg_co2e_per_usd": "0.228",
+      "keywords": ["monitor", "display", "rack", "enclosure", "peripheral", "kvm"]
+    },
+    {
+      "factor_id": "USEEIO-325199",
+      "sector_code": "325199",
+      "sector_name": "All other basic organic chemical manufacturing",
+      "category": "chemical",
+      "kg_co2e_per_usd": "1.280",
+      "keywords": ["chemical", "silicone", "plasticizer", "glyceride", "oleate", "starch ether", "tartaric", "organic acid", "solvent", "reagent"]
+    },
+    {
+      "factor_id": "USEEIO-325611",
+      "sector_code": "325611",
+      "sector_name": "Soap and other detergent manufacturing",
+      "category": "chemical",
+      "kg_co2e_per_usd": "0.562",
+      "keywords": ["detergent", "disinfectant", "descaler", "cleaner", "surfactant", "bleach", "laundry", "ultracare", "aquoxil", "alox"]
+    },
+    {
+      "factor_id": "USEEIO-325510",
+      "sector_code": "325510",
+      "sector_name": "Paint and coating manufacturing",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.764",
+      "keywords": ["paint", "coating", "plaster", "stucco", "primer", "finish", "sealant", "sigma profile"]
+    },
+    {
+      "factor_id": "USEEIO-311511",
+      "sector_code": "311511",
+      "sector_name": "Fluid milk and dairy product manufacturing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "1.425",
+      "keywords": ["dairy", "yogurt", "yoghurt", "milk", "cream", "cheese", "butter"]
+    },
+    {
+      "factor_id": "USEEIO-311611",
+      "sector_code": "311611",
+      "sector_name": "Animal (except poultry) slaughtering and meat processing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "2.650",
+      "keywords": ["beef", "bovine", "cattle", "veal", "pork", "lamb", "red meat"]
+    },
+    {
+      "factor_id": "USEEIO-311615",
+      "sector_code": "311615",
+      "sector_name": "Poultry processing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "1.180",
+      "keywords": ["poultry", "chicken", "turkey", "pollo"]
+    },
+    {
+      "factor_id": "USEEIO-311421",
+      "sector_code": "311421",
+      "sector_name": "Fruit and vegetable canning and specialty food manufacturing",
+      "category": "food_beverages",
+      "kg_co2e_per_usd": "0.785",
+      "keywords": ["canned", "peach", "peaches", "fruit", "biscuit", "frollino", "bakery", "packaged food", "syrup"]
+    },
+    {
+      "factor_id": "USEEIO-326112",
+      "sector_code": "326112",
+      "sector_name": "Plastics packaging film, sheet, and compound manufacturing",
+      "category": "paper_plastic",
+      "kg_co2e_per_usd": "0.945",
+      "keywords": ["plastic", "polyethylene", "polypropylene", "polyolefin", "pe film", "flexible film", "masterbatch", "polyurethane", "polymer", "compound", "granulate", "crosslinkable"]
+    },
+    {
+      "factor_id": "USEEIO-327213",
+      "sector_code": "327213",
+      "sector_name": "Glass container manufacturing",
+      "category": "metal_mineral_plastic_glass",
+      "kg_co2e_per_usd": "0.815",
+      "keywords": ["glass bottle", "flint glass", "beverage bottle", "glass container", "jar"]
+    },
+    {
+      "factor_id": "USEEIO-313110",
+      "sector_code": "313110",
+      "sector_name": "Fiber, yarn, and thread mills",
+      "category": "textiles",
+      "kg_co2e_per_usd": "0.892",
+      "keywords": ["yarn", "textile", "polyester", "re-pet", "fabric", "thread", "fiber", "filament"]
+    },
+    {
+      "factor_id": "USEEIO-336390",
+      "sector_code": "336390",
+      "sector_name": "Other motor vehicle parts and glazing manufacturing",
+      "category": "general_epd",
+      "kg_co2e_per_usd": "0.485",
+      "keywords": ["windshield", "windscreen", "automotive glass", "vehicle glazing", "motor vehicle"]
+    },
+    {
+      "factor_id": "USEEIO-236220",
+      "sector_code": "236220",
+      "sector_name": "Commercial and institutional building construction (general fallback)",
+      "category": "construction_epd",
+      "kg_co2e_per_usd": "0.341",
+      "keywords": ["construction", "building", "material", "general", "roofing", "flooring", "raised floor"]
+    }
+  ]
+}
