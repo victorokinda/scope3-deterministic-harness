@@ -1,10 +1,14 @@
-# Scope 3 Deterministic Divide Harness (v2)
+# Scope 3 Deterministic Divide Harness (v3)
+
+> **About:** Evidence-grounded Scope 3 GHG accounting harness enforcing the **Deterministic Divide** — LLMs and selective VLMs locate, structure, and cite supplier EPDs/PCFs (`temperature = 0`), while strictly offline, AST-isolated `Decimal(34)` + `Pint` Python executes all unit conversions, physical bridges, and GHG Protocol calculations.
 
 ## What problem this project addresses
 
-Construction Environmental Product Declarations (EPDs) and IT equipment Product Carbon Footprints / Product Environmental Reports (PCFs / PERs) report emissions across inconsistent formats, units, lifecycle boundaries, product variants, and embedded charts, while procurement ledgers describe purchased items in yet another format. Turning these documents into auditable Scope 3 Category 1 and Category 2 estimates normally requires repetitive manual extraction, unit reconciliation, calculation, and documentation.
+Construction and industrial Environmental Product Declarations (EPDs) and IT equipment Product Carbon Footprints / Product Environmental Reports (PCFs / PERs) report emissions across inconsistent formats, units, lifecycle boundaries, product variants, raster tables, and embedded charts, while procurement ledgers describe purchased items in yet another format. Turning these documents into auditable Scope 3 Category 1 and Category 2 estimates normally requires repetitive manual extraction, unit reconciliation, calculation, and documentation.
 
-This repository is a lean local Python proof-of-concept (**v2**) implementing the **Deterministic Divide**: AI models locate, interpret, and cite evidence from unstructured supplier reports, while all emissions calculations and unit conversions execute solely in versioned, offline, deterministic Python code following GHG Protocol methods. Items with incomplete provenance, missing unit bridges, or ambiguity are routed to Human-in-the-Loop (HITL) review rather than silently coerced.
+This repository is a local Python accounting and benchmarking harness (**v3**) implementing the **Deterministic Divide**: AI models locate, interpret, and cite evidence from unstructured supplier reports, while all emissions calculations, stage summations, and unit conversions execute solely in versioned, offline, deterministic Python code following GHG Protocol methods. Items with incomplete provenance, missing unit bridges, or multi-variant ambiguity fail closed to Human-in-the-Loop (HITL) review rather than being silently coerced.
+
+**Key documentation:** [As-Built Architecture & Build Decisions (`docs/09_0.2_As_Built.md`)](docs/09_0.2_As_Built.md) · [KPIs & PCFBench Scoring Method Note (`docs/KPIs.md`)](docs/KPIs.md) · [Capstone Run 1–3 Progression Discussion (`docs/reports/05_run_progression_discussion.md`)](docs/reports/05_run_progression_discussion.md)
 
 ---
 
@@ -130,15 +134,18 @@ Walk through the six tabs in order:
    ```
    Outputs machine-readable JSON with field-level Precision, Recall, F1, provenance pass rate, and per-document diffs; exits `0` when `target_met` is true and `1` otherwise so an automated agent can iterate on skill files until the target is achieved.
 
-5. **Run Capstone mode (multi-tier benchmark & report artifact generation)**:
+5. **Run Capstone mode (multi-tier benchmark & run-scoped report artifacts)**:
    ```bash
    # Offline smoke run
    uv run scope3-harness capstone --output-dir data/capstone_exports --offline
 
    # Live multi-tier benchmark (frontier / mid / budget)
-   uv run scope3-harness capstone --output-dir data/capstone_exports --no-offline
+   uv run scope3-harness capstone --output-dir data/capstone_exports
+
+   # Regenerate reports strictly for specific SQLite run ID(s) (zero LLM calls)
+   uv run scope3-harness capstone-report --run-id RUN_1 --run-id RUN_2 --output-dir data/capstone_exports
    ```
-   Disaggregates performance by corpus type (`construction_epd` vs. `it_equipment_pcf`) and generates `method.md`, `results.md`, `discussion.md`, `capstone_metrics.csv`, and `capstone_summary.json`.
+   Generates strictly run-scoped `method.md`, `results.md`, `discussion.md`, `capstone_tier_summary.csv`, `capstone_metrics.csv`, `capstone_per_document.csv`, `capstone_summary.json`, and 5 high-DPI PNG charts (including official Watershed-Climate PCFBench `epd.py` scoring and matched-scope GHG materiality).
 
 ---
 
@@ -213,14 +220,15 @@ Pass any candidate skill file directly to `run --skill <path>` or `optimize --sk
 | `src/ingestion/` | Flexible CSV/JSON/XLSX ledger loader ([`flexible_ledger.py`](src/ingestion/flexible_ledger.py)), DB-cached PyMuPDF/Docling + chart VLM ingestion ([`pipeline.py`](src/ingestion/pipeline.py), [`parsers.py`](src/ingestion/parsers.py)), coordinates, tables, and fingerprinting. |
 | `src/extraction/` | Instructor/OpenAI structured extraction adapter, grounding validators, profiles, prompts, and skill loader. |
 | `src/verification/` & `src/triage/` | Deterministic validators, M/B/F rubric judge, bounded repair retry, and triage routing. |
-| `src/pipeline/` | End-to-end v2 runner ([`v2_runner.py`](src/pipeline/v2_runner.py)) bridging KIE → Judge → Deterministic Calculator + HITL recalculation, plus core state-machine runner. |
-| `src/evaluation/` | Metric primitives ([`metrics.py`](src/evaluation/metrics.py)) plus Optimization and Capstone benchmark modes ([`modes.py`](src/evaluation/modes.py)). |
+| `src/routing/` | Cheap audited `DecisionRouter` ([`decision_router.py`](src/routing/decision_router.py)) for prescreening, category routing, unit unpacking, and EEIO fallback (zero LLM arithmetic). |
+| `src/pipeline/` | Concurrent end-to-end runner ([`v2_runner.py`](src/pipeline/v2_runner.py)) bridging selective VLM → KIE + audited self-healing → deterministic Judge → Calculator + HITL recalculation. |
+| `src/evaluation/` | Metric primitives ([`metrics.py`](src/evaluation/metrics.py)), official PCFBench `epd.py` scoring ([`pcfbench_scoring.py`](src/evaluation/pcfbench_scoring.py)), 5-fold CV ([`pcfbench_cv.py`](src/evaluation/pcfbench_cv.py)), run-scoped Capstone reports ([`modes.py`](src/evaluation/modes.py)), and SVG→PNG charts ([`capstone_charts.py`](src/evaluation/capstone_charts.py)). |
 | `src/lineage/` | Canonical JSON hashing, event chains, and manifest verification. |
-| `src/skills/` | Versioned JSON climate reasoning skills (`climate_core`, `construction_epd`, `it_equipment_pcf`). |
+| `src/skills/` | 9 versioned JSON climate reasoning skills (`climate_core`, `construction_epd`, `it_equipment_pcf`, `chemical`, `food_beverages`, `metal_mineral_plastic_glass`, `paper_plastic`, `textiles`, `general_epd`) + `archive/` rollbacks. |
 | `src/ui/` | Config-driven 6-tab Streamlit wizard ([`app.py`](src/ui/app.py), [`ui_config.yaml`](src/ui/ui_config.yaml), `tabs/tab1_project.py`–`tab6_results.py`). |
 | `src/cli.py` | Lean Typer CLI entrypoint (`scope3-harness`). |
-| `data/eeio/` | Curated US EPA USEEIO v2.0.1-411 spend-based emission factors ([`useeio_v2_factors.json`](data/eeio/useeio_v2_factors.json)). |
-| `specs/` & `docs/` | Architecture specs (`SPEC_00`–`SPEC_05`), capstone proposal, literature catalog, and research dossier. |
+| `data/eeio/` | 24 curated US EPA USEEIO v2.0.1-411 spend-based emission factors ([`useeio_v2_factors.json`](data/eeio/useeio_v2_factors.json)). |
+| `specs/` & `docs/` | Architecture specs (`SPEC_00`–`SPEC_05`), [As-Built Architecture](docs/09_0.2_As_Built.md), [KPIs Method Note](docs/KPIs.md), and empirical benchmark reports (`docs/reports/01`–`05`). |
 | `tests/` | Unit, integration (including full v2 SQLite/pipeline/UI tests), property, and architecture-guard tests. |
 
 ### Data handling & version archive
